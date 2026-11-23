@@ -53,7 +53,7 @@ define exec_session
 		docker exec -it -e SESSION_ID=$$$$ $(CONTAINER_NAME) bash $(1)'
 endef
 
-.PHONY: help setup update .build run debug .colcon_build cert cert-tailscale udev stream stream-fake head-echo neck-read neck-off neck test-neck test-unit test-stream stop
+.PHONY: help setup update .build run debug .colcon_build cert cert-tailscale udev usb-latency stream stream-fake head-echo neck-read neck-off neck test-neck test-unit test-stream stop
 
 help:
 	@echo "Video to the headset (README.md):"
@@ -62,7 +62,7 @@ help:
 	@echo "  make stream-fake    Test pattern instead of the ZED (no camera, no GPU)"
 	@echo "  make head-echo      Head pose in degrees and Hz while a headset is connected"
 	@echo "  make neck-read      Read the camera mount's servos (read only, nothing moves)"
-	@echo "  make neck [LIVE=1] [RANGE=3] [SPEED=4] [P_GAIN=800]  The mount follows the head (dry run unless LIVE=1)"
+	@echo "  make neck [LIVE=1] [RANGE=3] [SPEED=4] [RATE=10] [P_GAIN=800]  The mount follows the head (dry run unless LIVE=1)"
 	@echo "  make neck-off       Turn the mount's torque off (if 'make neck' could not)"
 	@echo "  make stop           Stop the container"
 	@echo ""
@@ -71,6 +71,7 @@ help:
 	@echo "  make cert-tailscale  HTTPS certificate from Tailscale (every 90 days, sudo)"
 	@echo "  make cert [HOSTS=\"...\"]  Or: own CA, installed on the headset (once per machine)"
 	@echo "  make udev           Once per machine (sudo): let users open the ZED"
+	@echo "  make usb-latency    Once per machine (sudo): the mount's U2D2 answers in 1 ms, not 16"
 	@echo "  make update         After 'git pull': compile"
 	@echo "  make test-unit      Unit tests (no camera)"
 	@echo "  make test-stream    Fake headset against a running stream (make stream-fake first)"
@@ -171,6 +172,19 @@ udev:
 	sudo udevadm control --reload-rules && sudo udevadm trigger
 	@echo "Done. Unplug and plug the ZED back in."
 
+# The mount's U2D2 (FTDI) holds each answer up to 16 ms by default: set 1 ms
+# now and on every plug-in (udev rule for this adapter's serial only).
+NECK_SERIAL = $(shell echo $(NECK_PORT) | sed -n 's/.*Converter_\([A-Za-z0-9]*\)-if.*/\1/p')
+NECK_TTY = $(notdir $(realpath $(NECK_PORT)))
+usb-latency:
+	@[ -e $(NECK_PORT) ] || { echo "ERROR: $(NECK_PORT) not found: plug the mount's U2D2 in."; exit 1; }
+	@[ -n "$(NECK_SERIAL)" ] || { echo "ERROR: no FTDI serial in $(NECK_PORT)"; exit 1; }
+	echo 'ACTION=="add", SUBSYSTEM=="usb-serial", DRIVER=="ftdi_sio", ATTRS{serial}=="$(NECK_SERIAL)", ATTR{latency_timer}="1"' \
+		| sudo tee /etc/udev/rules.d/99-television-neck-ftdi.rules >/dev/null
+	sudo udevadm control --reload-rules
+	echo 1 | sudo tee /sys/bus/usb-serial/devices/$(NECK_TTY)/latency_timer >/dev/null
+	@echo "Latency timer of $(NECK_TTY) ($(NECK_SERIAL)): $$(cat /sys/bus/usb-serial/devices/$(NECK_TTY)/latency_timer) ms"
+
 stream:
 	$(call exec_session,/ros2_ws/scripts/start_stream.sh zed)
 
@@ -189,14 +203,16 @@ neck-off:
 
 # The mount follows the head. Dry run unless LIVE=1. RANGE: deg from neutral.
 # P_GAIN, I_GAIN: the servos' position gains for this run (RAM only).
-# SPEED: deg/s (default 4, at most 60).
+# SPEED: deg/s (default 4, at most 60). RATE: Hz (default 10; above it needs
+# 'make usb-latency').
 LIVE ?= 0
 RANGE ?=
 P_GAIN ?=
 I_GAIN ?=
 SPEED ?=
+RATE ?=
 neck:
-	$(call exec_session,/ros2_ws/scripts/start_neck.sh $(LIVE) "$(RANGE)" $(NECK_PORT) "$(P_GAIN)" "$(I_GAIN)" "$(SPEED)")
+	$(call exec_session,/ros2_ws/scripts/start_neck.sh $(LIVE) "$(RANGE)" $(NECK_PORT) "$(P_GAIN)" "$(I_GAIN)" "$(SPEED)" "$(RATE)")
 
 test-neck:
 	docker exec -it $(CONTAINER_NAME) bash -c \

@@ -113,6 +113,8 @@ class NeckNode(Node):
             if gain > 2000:
                 raise Stop(f'position {name} gain {gain}: at most 2000 here')
         self.rate_hz = float(p('rate_hz', 20.0).value)
+        if not 1.0 <= self.rate_hz <= 50.0:
+            raise Stop(f'rate_hz {self.rate_hz:g}: must be in [1, 50]')
         self.start_tolerance = float(p('start_tolerance_deg', 5.0).value)
         self.head_timeout = float(p('head_timeout_s', 2.0).value)
         self.max_error = float(p('max_error_deg', 5.0).value)
@@ -131,6 +133,7 @@ class NeckNode(Node):
                                  self.pitch_level)
 
         self.check_port()
+        self.log_usb_latency()
         self.bus = Bus(self.port_path, self.baud)
         self.torque = False
         try:
@@ -177,6 +180,18 @@ class NeckNode(Node):
                 GELLO_SERIAL in n and os.path.realpath(os.path.join(folder, n)) == real
                 for n in (os.listdir(folder) if os.path.isdir(folder) else [])):
             raise Stop(f"{self.port_path} is the GELLO's U2D2, not the camera mount's")
+
+    def log_usb_latency(self):
+        """The FTDI adapter holds each answer up to its latency timer (16 ms
+        by default): with 4 packets per tick, that limits the rate."""
+        tty = os.path.basename(os.path.realpath(self.port_path))
+        try:
+            with open(f'/sys/bus/usb-serial/devices/{tty}/latency_timer') as f:
+                ms = int(f.read())
+        except (OSError, ValueError):
+            return
+        self.get_logger().info(f'U2D2 ({tty}) latency timer: {ms} ms' +
+                               ('' if ms <= 2 else " ('make usb-latency' sets 1 ms)"))
 
     def check_start(self):
         """Present positions; refuses unless in position mode and at neutral."""

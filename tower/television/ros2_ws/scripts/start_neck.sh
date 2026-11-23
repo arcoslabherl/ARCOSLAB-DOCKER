@@ -3,7 +3,7 @@ set -e
 
 # ARCoS-Lab TeleVision - the camera mount follows the head
 #
-# Usage: start_neck.sh [live] [range_deg] [port] [p_gain] [i_gain] [speed_deg_s]
+# Usage: start_neck.sh [live] [range_deg] [port] [p_gain] [i_gain] [speed_deg_s] [rate_hz]
 #   live: 0 (dry run, nothing written) or 1
 
 LIVE="${1:-0}"
@@ -12,6 +12,7 @@ PORT="${3:-}"
 P_GAIN="${4:-}"
 I_GAIN="${5:-}"
 SPEED="${6:-}"
+RATE="${7:-}"
 
 source /opt/ros/humble/setup.bash
 source /ros2_ws/install/setup.bash
@@ -32,6 +33,8 @@ ARGS=(-p live:=$([[ "$LIVE" == 1 ]] && echo true || echo false))
 [[ -n "$RANGE" ]] && ARGS+=(-p range_deg:="$RANGE")
 [[ -n "$SPEED" && "$SPEED" != *.* ]] && SPEED="$SPEED.0"
 [[ -n "$SPEED" ]] && ARGS+=(-p max_speed_deg_s:="$SPEED")
+[[ -n "$RATE" && "$RATE" != *.* ]] && RATE="$RATE.0"
+[[ -n "$RATE" ]] && ARGS+=(-p rate_hz:="$RATE")
 [[ -n "$P_GAIN" ]] && ARGS+=(-p position_p_gain:="$P_GAIN")
 [[ -n "$I_GAIN" ]] && ARGS+=(-p position_i_gain:="$I_GAIN")
 if [[ -n "$PORT" ]]; then
