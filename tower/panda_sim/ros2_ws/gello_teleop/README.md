@@ -93,12 +93,15 @@ To stop, press Ctrl+C in the GELLO and simulator terminals.
 With the lab driver running (`make real-driver`, see
 `tools/real_robot/README.md`) instead of the simulator:
 
-    make gello ROBOT=real
+    make gello ROBOT=real [GRIPPER=off]
 
 `config/panda_real.yaml` then overrides the robot's topics
-(`/asimilar/panda_arm/...`), turns grasp mode on and lowers the
-gripper speed to 0.05 m/s. The GELLO's calibration and all the
-safety settings stay those of `config/gello_panda.yaml`.
+(`/asimilar/panda_arm/...`), turns grasp mode on, lowers the
+gripper speed to 0.05 m/s and tightens the enable tolerance to
+0.035 rad (2 degrees). The GELLO's calibration and the other safety
+settings stay those of `config/gello_panda.yaml`; the real robot may
+only make a safety setting stricter. `GRIPPER=off` (launch argument
+`gripper:=off`) leaves the gripper alone, for the first tests.
 
 ## Gripper
 
@@ -133,8 +136,21 @@ Control disables itself and stops the arm if:
 
 Enabling is refused if the robot isn't enabled, if another node
 publishes `posref`, if any joint differs from the Panda by more
-than 0.1 rad (5.7 degrees), or if the trigger doesn't match the
+than `enable_tolerance` (0.1 rad, 5.7 degrees; 2 degrees on the real
+Panda), or if the trigger doesn't match the
 gripper.
+
+### Joint mask (first tests on the real Panda)
+
+    make gello ROBOT=real GRIPPER=off JOINTS=7          # one joint
+    make gello ROBOT=real GRIPPER=off JOINTS=6,7 RANGE=5
+
+Only the listed joints (1..7) follow the GELLO, and only they must match
+to enable. The others hold the robot's commanded pose at enable. The
+listed ones stay within `RANGE` degrees (default 10) of that pose: past
+it the target stops at the bound and the calibrator warns. Without
+`JOINTS` all joints follow, with no range limit (launch arguments
+`joints:=` and `range:=`; parameters `active_joints`, `active_range`).
 
 ## Topics
 
