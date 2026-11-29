@@ -1,128 +1,124 @@
-# Real Panda: image, real-time check and driver
+# Real Panda: computer setup and robot tools
 
-Everything needed on the computer wired to the real Panda. Only the first
-checks have been run (on a laptop, without the robot). Nothing here has
-been run against the robot yet.
+What the computer wired to the real Panda needs, and what each robot
+command does. The session itself, with the safety rules and the order of
+the first tests, is in [TELEOP.md](../../../TELEOP.md): follow it at the
+robot. Run every `make` command from `tower/panda_sim/`.
 
-## Requirements
+## Set up the computer (once)
 
-- **libfranka 0.8.0.** The lab's Panda runs System Version 4.0.4. libfranka
-  0.9.x needs 4.2.1 or newer. `make .build-real` builds 0.8.0 from source
-  with `patches/libfranka_0.8.0_gcc11.patch`, which adds two `#include`s that
-  Ubuntu 22.04's GCC 11 needs.
-- **A PREEMPT_RT kernel on the host.** The lab driver creates the robot with
-  libfranka's default `RealtimeConfig::kEnforce`. Before controlling the robot,
-  libfranka sets its thread to the highest `SCHED_FIFO` priority and checks
-  `/sys/kernel/realtime`. If either fails, it refuses to control the robot.
-- **Real-time limits in the container.** `make run REAL=1` adds
-  `--ulimit rtprio=99 --ulimit memlock=-1`. These are enough even though the
-  container runs as the host user.
+1. **A PREEMPT_RT kernel.** libfranka refuses to control the robot
+   without one. Boot it before starting the container and check:
 
-## Setup (from `tower/panda_sim/`)
+       uname -v                    # contains PREEMPT_RT
+       cat /sys/kernel/realtime    # 1
 
-    make .build-real            # sim image + libfranka 0.8.0 (~2 GB, a few minutes)
-    make stop && make run REAL=1
-    make real-driver-build      # rt_check, the driver, and the driver with
-                                # patches/panda_driver_safety.patch
-    make rt-check               # libfranka's two real-time checks, no robot needed
+2. **The real image and tools:**
 
-`make rt-check` must print `libfranka's real-time checks pass.` On a kernel
-without PREEMPT_RT it prints `Real-time kernel ... NO`. Without the container
-limits it prints `Highest SCHED_FIFO priority: FAILED`.
+       make setup REAL=1           # or, on a set-up machine: make .build-real
+       make stop && make run REAL=1
+       make real-driver-build      # the driver, rt-check and robot-nudge
+       make rt-check               # must print: libfranka's real-time checks pass.
 
-The real image also runs everything the simulator image does (`make sim`,
+   `Real-time kernel ... NO`: the PREEMPT_RT kernel isn't booted.
+   `Highest SCHED_FIFO priority: FAILED`: the container wasn't started
+   with `make run REAL=1`.
+
+3. **The network.** The cable goes to the **Control box's LAN port**,
+   not the arm's base. Give that interface (here `eno1`) a fixed address
+   and turn Energy-Efficient Ethernet off:
+
+       nmcli con add type ethernet ifname eno1 con-name franka \
+           ipv4.method manual ipv4.addresses 172.16.0.1/24
+       nmcli con up franka
+       sudo ethtool --set-eee eno1 eee off
+       ping -c 5 172.16.0.2
+
+4. **Desk** is the robot's web page: `https://172.16.0.2` (Chromium).
+
+The real image also runs everything the simulator does (`make sim`,
 `make gello`, tests).
 
-## The computer wired to the Panda
+**Laptops:** the robot expects an answer every 1 ms, and a laptop can
+stall for a few ms even with PREEMPT_RT. Measure with
+`sudo cyclictest -m -p 99 -i 1000 -t -a -D 2m -q` (from `rt-tests`),
+plugged in, with `powerprofilesctl set performance`. The success rate
+`robot-nudge` prints decides.
 
-- **Kernel:** boot the PREEMPT_RT kernel (on CachyOS:
-  `linux-cachyos-rt-bore`). Check with `uname -v` (`PREEMPT_RT`) and
-  `cat /sys/kernel/realtime` (`1`), then `make rt-check`.
-- **Latency:** `sudo cyclictest -m -p 99 -i 1000 -t -a -D 2m -q` (from
-  `rt-tests`), plugged in, `powerprofilesctl set performance`. The robot
-  expects an answer every 1 ms. A laptop can stall for a few ms even with
-  PREEMPT_RT: one measured about 3 ms on all cores every ~20 s, so
-  `make robot-comm-test`'s success rate has to decide.
-- **Network:** a cable from the computer to the **Control's** LAN port (not
-  the arm's base). A static address on that interface (here `eno1`), and
-  Energy-Efficient Ethernet off:
+## Robot commands
 
-      nmcli con add type ethernet ifname eno1 con-name franka \
-          ipv4.method manual ipv4.addresses 172.16.0.1/24
-      nmcli con up franka
-      sudo ethtool --set-eee eno1 eee off
-      ping -c 5 172.16.0.2
+None of them move the arm without asking for `yes` first, except
+`robot-echo`, which never moves it.
 
-- **Desk** (`https://172.16.0.2`, Chromium): unlock the joints. Unlocking
-  moves the arm slightly and initializes the gripper.
+### `make robot-echo`
 
-## At the lab
+Reads the robot's state 100 times, without moving it. Check
+`"robot_mode": "Idle"` and `"current_errors": []` (`last_motion_errors`
+keeps an old error until the next motion; it isn't active). It also
+shows the load set in Desk (`m_ee`, `F_x_Cee`, `F_T_EE`) and the
+estimated external force `O_F_ext_hat_K`, which should not change much
+from one session to the next with the arm still.
 
-Follow the checklist in the project notes. In order:
+### `make robot-nudge JOINT=<1-7> DEG=<-10..10>`
 
-    make run REAL=1
-    make rt-check
-    make robot-echo        # reads the state 100 times, no motion
-    make robot-nudge JOINT=7 DEG=5   # one joint 5 degrees and back (see below)
+Moves one joint from where it is and back, with libfranka alone: 3 s
+out, 1 s still, 3 s back. **The driver must be stopped.** It shows the
+pose and asks for `yes`. At the end it prints:
 
-`make robot-echo` shows what libfranka knows about the robot, including the
-end-effector load configured in Desk (`m_ee`, `F_x_Cee`, `F_T_EE`) and the
-estimated external force `O_F_ext_hat_K`, which should be near 0 with the arm
-still.
+- how close the arm came back (`Done`), and how far the other joints
+  moved;
+- the largest gap between the commanded and the measured position;
+- the communication quality: `control_command_success_rate` and lost
+  packets (below ~0.9 is too low).
 
-`make robot-nudge JOINT=<1-7> DEG=<-10..10>` moves one joint from where it
-is and back, with libfranka alone (the driver must be stopped): 3 s out, 1 s
-still, 3 s back, at most 10 degrees, never past the joint limits minus 0.1
-rad. It uses the driver's robot settings (collision thresholds, joint
-impedance, rate limiter). It shows the pose and asks for `yes` first. At the
-end it prints how close the arm came back, the largest gap between the
-measured and commanded position, and the communication quality
-(`control_command_success_rate`, lost packets), which tells whether this
-computer is good enough. Start with the wrist (J7), a few degrees.
-`NOLIMIT=1` turns libfranka's rate limiter off: a command that jumps stops the
-robot (reflex) instead of being smoothed. Use it for each joint's first run.
+Each run saves a CSV in `ros2_ws/tools/data/nudge_*.csv`. It never goes
+past the joint limits minus 0.1 rad, nor more than 10°. Options:
 
-`make robot-comm-test` (optional, a bigger move) asks for confirmation first. libfranka 0.8.0's
-example **moves the arm** to the joint pose (0, -45, 0, -135, 0, 90, 45)
-degrees at half speed. Then it runs about 10 s with zero torque: the arm
-floats, compensated for gravity only, so it sags if the load in Desk is
-wrong. At the end it prints the average, minimum and maximum
-`control_command_success_rate` and how many robot states were lost.
+- `NOLIMIT=1`: libfranka's rate limiter off. A command that jumps stops
+  the robot instead of being smoothed. Use it on each joint's first run.
+- `STIFF=1`: libfranka's example joint stiffness instead of the
+  driver's.
+- `VIA=driver`: the same move through the driver, as the GELLO commands
+  it (`posref`). Needs `make real-driver` and `make robot-enable`, with
+  the GELLO disabled. It ends with a verdict: `Verdict: clean.`, an
+  overshoot in degrees, or `OSCILLATION` (stop with the white button).
+  CSV: `nudge_driver_*.csv`.
 
-Then the driver, named as in the lab's real launch (`/asimilar/panda_arm`):
+### `make robot-comm-test`
 
-    make real-driver [PATCHED=1]
+libfranka's own communication test, optional. **It moves the arm** to
+(0, -45, 0, -135, 0, 90, 45)° at half speed, then lets it float for
+~10 s, compensating gravity only: it sags if the load in Desk is wrong.
+It prints the success rate and lost robot states.
 
-It asks for confirmation first: at startup the driver connects and homes the
-gripper, so the fingers open and close. The arm moves only after the driver's
-`control` service enables it.
+### `make real-driver`
 
-Before the GELLO, the same small test through the driver (as the GELLO
-will command it), after `make robot-enable` and with the GELLO disabled:
+The lab's driver, under `/asimilar/panda_arm`, in its own terminal. It
+asks for `yes`: at startup it homes the gripper (the fingers open and
+close). The arm doesn't move until `make robot-enable`. Stop it with
+Ctrl+C only after `make robot-disable`.
 
-    make robot-nudge VIA=driver JOINT=7 DEG=5
+`PATCHED=1` runs it with `patches/panda_driver_safety.patch`, which
+hasn't been tried on the robot: don't use it there.
 
-## Teleoperation, in order
+### `make robot-enable` / `make robot-disable`
 
-A whole session, start to end, with the checks before it and what to
-do if something happens: [TELEOP.md](../../../TELEOP.md).
+Turn the driver's control on and off. `robot-enable` asks for `yes`; the
+driver then holds the arm's current pose. `robot-disable` refuses while
+the GELLO is enabled or the arm moves, because the lab's driver stops
+the command in one step (a reflex). It is not a brake: use
+`make gello-disable` or the white button.
 
-    make real-driver           # terminal 1
-    make robot-enable          # the driver holds the arm's current pose
-    make gello ROBOT=real      # terminal 2; match the pose it asks for
-    make gello-enable          # the arm follows the GELLO
-    ...
-    make gello-disable         # the arm stops where it is
-    make robot-disable         # only with the GELLO disabled and the arm still
+**After any reflex,** the next `robot-enable` can move the arm by itself
+(up to ~19°, the driver keeps the old velocity): area clear, hand on the
+white button.
 
-`make robot-enable` and `make robot-disable` call the driver's `control`
-service with the 8 values it reads (7 joints and the gripper; it doesn't check
-how many it gets). `robot-enable` asks for confirmation. `robot-disable`
-refuses while the GELLO controls the arm or while the arm moves: with the lab's
-original driver, a disable freezes the command in one cycle (a reflex) and the
-next enable starts with the stale velocity, so the arm moves by itself. Never
-use `robot-disable` as a stop button: use `make gello-disable`, or the e-stop.
-Both are tested against the fake libfranka (`make test-robot-mode`).
+## Why these versions
 
-**After any reflex**, with the original driver the arm can move by itself on
-the next `make robot-enable` (up to ~19°): area clear and e-stop in hand.
+- **libfranka 0.8.0:** the lab's Panda runs System Version 4.0.4, and
+  libfranka 0.9 needs 4.2.1 or newer. `make .build-real` builds it from
+  source with `patches/libfranka_0.8.0_gcc11.patch` (two `#include`s
+  Ubuntu 22.04's GCC 11 needs).
+- **Real-time limits:** `make run REAL=1` adds
+  `--ulimit rtprio=99 --ulimit memlock=-1`, which libfranka's control
+  thread needs.

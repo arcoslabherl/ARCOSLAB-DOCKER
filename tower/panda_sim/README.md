@@ -1,218 +1,132 @@
-# Franka Panda Simulator - Dell Precision Tower
+# Franka Panda with a GELLO
 
-Docker environment for the ARCoS-Lab Franka Panda simulator
-using ROS 2 Humble and RViz2. It runs in two modes:
+Teleoperate the lab's Franka Panda with a GELLO (a 1:1 replica arm made
+of Dynamixel servos), in a simulator or on the real robot. Everything
+runs in one Docker container and is driven by `make` commands, always
+run from this folder (`tower/panda_sim/`).
 
-- `make sim`: with the Robot Body Coupler (RBC) and a Joint
-  Reacher (sections 5 to 7).
-- `make sim-teleop`: without RBC, for GELLO teleoperation
-  (section 8).
+## Which guide do I need?
 
-## Requirements
+| I want to... | Read |
+|---|---|
+| Install it on a computer | [Install](#install), below |
+| Run a GELLO session, in the simulator or on the real Panda | [TELEOP.md](TELEOP.md) |
+| Prepare the computer wired to the real Panda | [real robot README](ros2_ws/tools/real_robot/README.md) |
+| Calibrate a GELLO, change its settings, see its safety checks | [GELLO README](ros2_ws/gello_teleop/README.md) |
+| Test the real driver without the robot | [fake libfranka README](ros2_ws/tools/fake_franka/README.md) |
+| Find a command | `make help` (everyday) or `make help-all` (all) |
 
-- Dell Precision Tower or compatible x86_64 workstation
-- Ubuntu with Docker installed
-- Git and Make
-- X11 graphical environment
-- Access to the required ARCoS-Lab GitLab repositories
+## How it works
 
-`make help` lists the everyday commands; `make help-all` lists them
-all.
+```mermaid
+flowchart TD
+    G["GELLO<br/>(USB)"] -->|servo angles| D[gello_driver]
+    D -->|joint angles, trigger| C["gello_calibrator<br/>(safety checks)"]
+    U(["make gello-enable<br/>make gello-disable"]) --> C
+    C -->|posref, gripper| R["robot driver<br/>(simulator or real)"]
+    R -->|state, status| C
+    R --> P[Panda]
+```
 
-**Quick setup:** steps 1 to 4 in one command (from `tower/panda_sim`):
+- **`gello_driver`** reads the GELLO's servos and publishes its joint
+  angles and trigger.
+- **`gello_calibrator`** turns them into Panda joint targets (`posref`)
+  and gripper commands. All the safety checks are here: it only starts
+  when the GELLO matches the Panda's pose, keeps targets inside the joint
+  limits, and stops if data goes missing, the robot reports an error, a
+  joint jumps or another node commands the arm.
+- **The robot driver** is the lab's code: the simulator
+  (`make sim-teleop`) or the real driver (`make real-driver`). Both
+  smooth `posref` with ruckig at the same limits. The real one sends the
+  result to the Panda every 1 ms through libfranka.
 
-    make setup          # make setup REAL=1 also builds the real robot image
+The lab's repositories are downloaded at fixed commits; our changes to
+them are the files in `patches/`. Our own code is `ros2_ws/gello_teleop/`
+(the two nodes), `ros2_ws/scripts/` (what each `make` command runs) and
+`ros2_ws/tools/` (real-robot tools, fake libfranka, delay measurement).
+[Project structure](#project-structure) has the full list.
 
-After a `git pull`:
+## Install
+
+Needs: an x86_64 computer with Ubuntu (or another Linux), Docker, Git,
+Make, an X11 desktop and access to the ARCoS-Lab GitLab.
+
+    git clone -b develop https://github.com/arcoslabherl/ARCOSLAB-DOCKER.git
+    cd ARCOSLAB-DOCKER/tower/panda_sim
+    make setup          # computer wired to the real Panda: make setup REAL=1
+
+`make setup` downloads the lab's six repositories, builds the image,
+starts the container and compiles the workspace (`make .pull`,
+`make .build`, `make run`, `make .colcon_build`, which also work one by
+one). After every `git pull`:
 
     make update
 
-## 1. Download dependencies
+If `make .colcon_build` says `Permission denied` (files left by an older
+version that ran as root): `make fix-owner` once, then build again.
 
-From the ARCOSLAB-DOCKER repository root:
+## Simulator without the GELLO
 
-    cd tower/panda_sim
-    make .pull
+`make sim` starts the simulated Panda with the lab's Robot Body Coupler
+(RBC) and a Joint Reacher, in RViz. In another terminal:
 
-This downloads five ARCoS-Lab repositories at pinned commits
-and applies the required compatibility patches.
+    make test-panda     # moves each joint 0.1 rad and back, then the gripper
+                        # expected: Full Panda test SUCCEEDED
 
-## 2. Build Docker
+To use the GELLO, follow [TELEOP.md](TELEOP.md): it needs
+`make sim-teleop` instead, the simulator without RBC (RBC commands the
+arm all the time and would fight the GELLO).
 
-    make .build
+## Tests
 
-Docker image:
+With the container running and nothing else started:
 
-    arcoslab-panda:sim-humble
+    make test-unit      # GELLO logic and config, a few seconds
+    make test           # test-unit, then every simulator test (~2.5 min)
+                        # expected: Simulator tests SUCCEEDED
 
-## 3. Start Docker
+`make test-sim ONLY=rbc` or `ONLY=teleop` runs part of them. They start
+and stop the simulator themselves. The real-driver tests without the
+robot are in the [fake libfranka README](ros2_ws/tools/fake_franka/README.md).
 
-    make run
+## Stop
 
-The container runs as your user, so the files it writes in
-`ros2_ws/` stay yours. If a checkout has root-owned files from
-before (`build/`, `install/`, `log/`, `__pycache__`), fix them
-once, then rebuild (step 4):
+Ctrl+C in each terminal running something, then:
 
-    make fix-owner
+    make stop           # stops the container
 
-Open an interactive terminal:
+Closing a terminal also stops what it started. `make sim`,
+`make sim-teleop` and `make gello` refuse to start twice.
 
-    make debug
+## Look inside the container
 
-## 4. Build the ROS 2 workspace
-
-    make .colcon_build
-
-The workspace uses ROS 2 Humble.
-
-The physical Panda driver packages are excluded from
-the simulation build.
-
-## 5. Launch the simulator
-
-    make sim
-
-This starts:
-
-- Franka Panda virtual robot
-- Robot Body Coupler (RBC)
-- Robot State Publisher
-- Joint Reacher
-- RViz2
-
-Joint Reacher is initialized automatically.
-
-## 6. Test the simulated Panda
-
-With the simulator running, open another terminal:
-
-    make test-all-joints   # moves each joint 0.1 rad and back
-    make test-gripper      # opens and closes the gripper
-    make test-panda        # both
-
-Expected result:
-
-    Full Panda test SUCCEEDED
-
-To run every simulator test unattended, with nothing else running:
-
-    make test                     # test-unit, then test-sim
-    make test-sim                 # all tests, about 2.5 min
-    make test-sim ONLY=rbc        # only this section's tests
-    make test-sim ONLY=teleop     # only the GELLO test (fake device)
-    make test-unit                # GELLO unit tests, no simulator needed
-
-It starts the simulator (and the fake GELLO) itself, waits until they
-are ready, runs the tests and stops everything again, also on Ctrl+C.
-Expected result:
-
-    Simulator tests SUCCEEDED
-
-## 7. Verify ROS 2
-
-Enter the container:
-
-    make debug
-
-List available nodes:
-
-    ros2 node list
-
-Check the Panda joint state:
-
+    make debug                                  # a shell in the container
     ros2 topic echo --once /sim_asimilar_01/panda_arm/state
+    ros2 topic echo /gello/enabled
 
-Check the Joint Reacher action:
-
-    ros2 action list -t
-
-## 8. GELLO teleoperation
-
-Step by step, start to end, in the simulator and on the real Panda:
-[TELEOP.md](TELEOP.md).
-
-With the GELLO plugged in (before or after `make run`), in separate
-terminals:
-
-    make sim-teleop       # simulator without RBC
-    make gello            # or 'make gello-fake' without hardware
-    make gello-enable     # once the GELLO shows 'READY to enable'
-
-Setup, calibration, safety checks, gripper, tests and delay
-measurements: see the [GELLO README](ros2_ws/gello_teleop/README.md).
-
-### Test the real driver without the robot
-
-`ros2_ws/tools/fake_franka/` builds the lab's real Panda driver
-(`panda_driver_topics`) against a fake libfranka. The fake runs the
-driver's control loop at 1 kHz and checks every command against the
-Panda's limits, as the robot would. See its README.
-
-    make fake-driver-build           # once, and after changing the patch
-    make test-driver [PATCHED=1]     # enable, disable while moving, re-enable, 1 kHz posref
-    make test-reflex [PATCHED=1]     # a reflex during GELLO teleop (fake GELLO)
-    make test-fake-robot [PATCHED=1] # the build and the three tests (with test-robot-mode)
-
-With the original driver, `test-driver` is expected to fail.
-`PATCHED=1` uses the driver with `patches/panda_driver_safety.patch`.
-That patch is **not** applied by `make .pull`: it changes the code
-that drives the real robot, so it needs the lab's approval first.
-Neither test needs the simulator. `test-reflex` starts its own fake
-GELLO, so stop `make gello` first.
-
-## 9. Stop
-
-Press Ctrl+C in the terminal running the simulator (and GELLO).
-Closing that terminal also stops everything it started.
-
-`make sim`, `make sim-teleop` and `make gello` refuse to start a
-second copy while one is already running.
-
-To stop the container:
-
-    make stop
-
-## 10. Real Panda (not tested on the robot yet)
-
-A session on the robot, step by step: [TELEOP.md](TELEOP.md).
-
-A second image adds libfranka 0.8.0 (the version for the lab's
-Panda) and real-time limits. The host needs a PREEMPT_RT kernel.
-
-    make .build-real
-    make stop && make run REAL=1
-    make real-driver-build
-    make rt-check
-
-Teleoperation: `make real-driver`, `make robot-enable`,
-`make gello ROBOT=real`, `make gello-enable`. See
-`ros2_ws/tools/real_robot/README.md`.
+The simulated robot is under `/sim_asimilar_01`, the real one under
+`/asimilar`. The container is `panda-sim-tower`.
 
 ## Project structure
 
-- `Dockerfile`, `ros_entrypoint.sh`: ROS 2 environment (stage
-  `sim`, and `real` = `sim` + libfranka)
-- `Makefile`: all commands (`make help`)
-- `patches/`: changes to the external repositories, applied by
-  `make .pull`, and the proposed real-driver patch
-  `panda_driver_safety.patch` (not applied by `make .pull`), and
-  `libfranka_0.8.0_gcc11.patch` (applied by `make .build-real`)
-- `ros2_ws/src/`: external ARCoS-Lab repositories, at pinned
-  commits (not committed; GitLab access required)
-- `ros2_ws/gello_teleop/`: GELLO ROS 2 package (driver,
-  calibrator, offset tool, configuration, its own README)
-- `ros2_ws/scripts/`: workspace build, startup, Joint Reacher
-  setup, session cleanup and tests (run by the Makefile)
-- `ros2_ws/panda_sim.rviz`: RViz2 configuration
-- `ros2_ws/tools/`: delay measurement tool and recordings
-- `ros2_ws/tools/fake_franka/`: fake libfranka to test the real
-  driver without the robot
-- `ros2_ws/tools/real_robot/`: real driver build and run, and the
-  real-time check
-
-Inside the container: ROS namespace `/sim_asimilar_01`, container
-`panda-sim-tower`, image `arcoslab-panda:sim-humble`.
-
-This environment runs only the simulated Panda. The physical
-Panda driver is downloaded but excluded from the build.
+- `Makefile`: every command. Each long one calls a script in
+  `ros2_ws/scripts/`.
+- `TELEOP.md`: a session, step by step.
+- `Dockerfile`: stage `sim` (ROS 2 Humble, RViz, ruckig, Dynamixel SDK)
+  and stage `real` (`sim` + libfranka 0.8.0).
+- `patches/`: our changes to the lab's repositories, applied by
+  `make .pull`. Two are not: `libfranka_0.8.0_gcc11.patch` (applied by
+  `make .build-real`) and `panda_driver_safety.patch` (a proposed fix to
+  the real driver, only used with `PATCHED=1` in tests, not approved for
+  the robot).
+- `ros2_ws/src/`: the lab's repositories, at the commits in the
+  Makefile's `.pull`. Not committed.
+- `ros2_ws/gello_teleop/`: the GELLO ROS 2 package (driver, calibrator,
+  calibration tool, config, unit tests).
+- `ros2_ws/scripts/`: build, start, stop and test scripts.
+- `ros2_ws/tools/real_robot/`: real driver build and launch, `rt-check`,
+  `robot-echo`, `robot-nudge`, `robot-enable`/`robot-disable`.
+- `ros2_ws/tools/fake_franka/`: a fake libfranka, to run the real driver
+  without the robot.
+- `ros2_ws/tools/latency.py`, `recordings/`: delay measurement.
+  Results go to `ros2_ws/tools/data/`, not committed.

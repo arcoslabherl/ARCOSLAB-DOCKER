@@ -1,21 +1,17 @@
 # GELLO teleoperation, step by step
 
-How to start and end a session, in the simulator and on the real Panda.
-Run every `make` command from `tower/panda_sim/`.
+A session from start to end, in the simulator and on the real Panda.
+Run every `make` command from `tower/panda_sim/`, each terminal in that
+folder. Installation: [README](README.md#install).
 
-**The real Panda part has not been run on the robot yet.**
+## Stopping the arm
 
-## Two switches
-
-- `make gello-enable` / `make gello-disable`: the arm follows the GELLO,
-  or stops where it is. **`gello-disable` is the stop button.**
-- `make robot-enable` / `make robot-disable`: the real driver takes or
-  releases the arm (real Panda only). **Never use `robot-disable` to
-  stop:** it can trigger a reflex. It refuses while the GELLO is enabled
-  or the arm moves.
-
-In an emergency on the real Panda: the **white button** (external
-activation device). In the simulator: `make gello-disable`.
+- **Real Panda: the white button** (external activation device). It is
+  the only brake you can trust. Someone holds it the whole time.
+- `make gello-disable`: the arm brakes smoothly and stays where it is.
+  The normal way to end teleoperation.
+- **Never `make robot-disable` or Ctrl+C on the driver to stop the
+  arm:** with the lab's driver that triggers a reflex.
 
 ## Simulator
 
@@ -31,9 +27,9 @@ use `make gello-fake` instead of `make gello`.
     # Terminal 2
     make gello
 
-Move the GELLO to the Panda's pose in RViz, gripper trigger released,
-until terminal 2 prints `GELLO matches the Panda: READY to enable`.
-Until then it says which joints to move.
+Move the GELLO to the Panda's pose in RViz, trigger released. Terminal 2
+says which joints to move and which way, until it prints
+`GELLO matches the Panda: READY to enable`.
 
     # Terminal 3
     make gello-enable       # the Panda follows the GELLO
@@ -49,67 +45,82 @@ Until then it says which joints to move.
 
 ### If something happens
 
-- **The GELLO disables itself:** match the pose again until
-  `READY to enable`, then `make gello-enable`.
-- **The USB cable came out:** Ctrl+C in terminal 2 and `make gello`
-  again.
-- **Faster response:** `make sim-teleop ARM_ACC=4.0 ARM_JERK=500`.
+- **The GELLO disables itself** (the terminal says why): match the pose
+  again until `READY to enable`, then `make gello-enable`.
+- **The USB cable came out:** Ctrl+C in terminal 2, plug it back,
+  `make gello` again.
+- **Nothing shows up after the laptop changed Wi-Fi network:** restart
+  `make sim-teleop` and `make gello`.
 
 ## Real Panda
 
-### Once per computer (with internet)
+The computer must be set up first, once: [real robot
+README](ros2_ws/tools/real_robot/README.md) (kernel, network, image).
 
-    make setup REAL=1
-    make real-driver-build
-    make rt-check           # must print: libfranka's real-time checks pass.
+### Rules for every session
 
-The computer needs a PREEMPT_RT kernel: boot it before `make run REAL=1`.
+- On the first sessions, someone who has operated this Panda is there.
+- Nobody within the arm's reach. Clear the area around the whole arm:
+  the camera mount sticks out ~12 cm from the flange.
+- One person at the keyboard, **a second person on the white button**,
+  watching the arm.
+- **Stop with the white button and keep every output** if the arm
+  vibrates, goes back and forth, moves the wrong way or more than asked,
+  or the robot reports a reflex or an error. Find the cause before the
+  next motion.
+- To move the arm by hand, use guiding mode (the buttons on the wrist).
+  Pushing the arm while the robot holds it causes a reflex.
 
 ### Before each session, at the robot
 
-1. Cable from the computer to the **Control box** LAN port (not the
-   arm's base), set up as in the
-   [real robot README](ros2_ws/tools/real_robot/README.md) ("Network").
-   Check: `ping -c 5 172.16.0.2`.
+1. Robot on. Cable from the computer to the **Control box's LAN port**
+   (not the arm's base). `ping -c 5 172.16.0.2` answers.
 2. Desk (`https://172.16.0.2`): unlock the joints and activate FCI.
-   **Unlocking moves the arm slightly and initializes the gripper:**
+   **Unlocking moves the arm slightly and opens and closes the gripper:**
    area clear, nothing in the gripper.
-3. External activation device (the white button) released: the light
-   is blue.
-4. Nobody within the arm's reach. Someone holds the white button the
-   whole time, watching the arm (with the GELLO: a second person).
+3. White button released: the light is blue.
+4. Software:
 
-**First visits only: small tests first**, with someone who has operated
-the Panda. See the real robot README ("At the lab"):
+       make stop && make run REAL=1
+       make rt-check           # must print: libfranka's real-time checks pass.
 
-    make robot-echo                         # no motion
-    make robot-nudge JOINT=7 DEG=2 NOLIMIT=1    # one joint 2° and back (driver stopped)
-    make robot-nudge JOINT=7 DEG=2          # the same with libfranka's rate limiter
-    # then, with the driver running and enabled (below):
-    make robot-nudge VIA=driver JOINT=7 DEG=2
+### First sessions: small tests before the GELLO
+
+Go up one level at a time; each must pass before the next. Joint by
+joint, wrist first (J7, then J6 ... J1), +2° and then -2°, before
+larger angles. The tests save CSVs in `ros2_ws/tools/data/`: keep them.
+
+| Level | Command | Passes if |
+|---|---|---|
+| L0, no motion (every session) | `make robot-echo` | `"robot_mode": "Idle"` and `"current_errors": []` |
+| L1, libfranka alone, driver stopped | `make robot-nudge JOINT=7 DEG=2 NOLIMIT=1`, then the same without `NOLIMIT=1` | one smooth move out and back, prints `Done`, no error |
+| L2, the driver holds the arm | `make real-driver`, then `make robot-enable` (below) | the arm stays still for 30 s |
+| L3, through the driver | `make robot-nudge VIA=driver JOINT=7 DEG=2` | prints `Verdict: clean.` |
+| L4, GELLO, one joint | `make gello ROBOT=real GRIPPER=off JOINTS=7 RANGE=5` (below) | the joint follows smoothly, both directions |
+| L5, GELLO, all joints | `JOINTS=1,2,3,4,5,6,7`, then without `JOINTS` | |
+
+`NOLIMIT=1` turns off libfranka's smoothing for that test, so a bad
+command stops the robot instead of shaking it: use it on each joint's
+first L1 run. With `JOINTS`, only those joints follow the GELLO, at most
+`RANGE` degrees (default 10) from where they were; the others hold still.
 
 ### Start
 
     # Terminal 1
-    make run REAL=1         # "name already in use": make stop && make run REAL=1
-    make rt-check
     make real-driver        # asks for 'yes'; the gripper's fingers open and close
 
     # Terminal 2
     make robot-enable       # asks for 'yes'; the driver holds the arm's pose
 
     # Terminal 3
-    make gello ROBOT=real GRIPPER=off JOINTS=7   # first sessions: J7 only, ±10°
+    make gello ROBOT=real GRIPPER=off JOINTS=7 RANGE=5   # first sessions: one joint
 
 Move the GELLO to the **arm's** pose until terminal 3 prints
 `GELLO matches the Panda: READY to enable` (within 2°; with `JOINTS`,
-only those joints must match, the others hold their pose). First sessions:
-one joint at a time (`JOINTS=7`, then 6, 5...), small slow moves; the
-gripper stays still (`GRIPPER=off`). Then all joints, still with a range
-(`JOINTS=1,2,3,4,5,6,7`), before normal teleop (no `JOINTS`).
+only those joints). `GRIPPER=off` leaves the gripper alone.
 
     # Terminal 2
-    make gello-enable       # the arm follows the GELLO
+    make gello-enable       # the arm follows the GELLO: small, slow moves
 
 ### End
 
@@ -121,21 +132,21 @@ gripper stays still (`GRIPPER=off`). Then all joints, still with a range
     # Terminal 1: Ctrl+C    (driver)
     make stop
 
-Then press the external activation device, lock the joints in Desk,
-and shut the robot down.
+Then press the white button, lock the joints in Desk and shut the robot
+down from Desk.
 
 ### If something happens
 
-- **To stop the arm:** the white button. `make gello-disable` stops it
-  too (it brakes smoothly). Never `make robot-disable`.
-- **A reflex** (the robot stops itself): the GELLO disables itself.
-  Area clear and white button in hand: **the arm can move by itself (up to
-  ~19°) on the next `robot-enable`.** Then `make robot-enable`, match
-  the pose, `make gello-enable`. If the driver doesn't recover, check
-  Desk.
+- **A reflex** (the robot stops itself; the GELLO disables itself):
+  press and release the white button (light blue again), then
+  `make robot-echo` must show `Idle` and `"current_errors": []`. Find
+  the cause before going on. **On the next `make robot-enable` the arm
+  can move by itself (up to ~19°):** area clear, hand on the white
+  button. Then `make robot-enable`, match the pose, `make gello-enable`.
 - **The GELLO disconnects:** it disables itself and the driver holds
-  the arm. Ctrl+C in terminal 3, plug it back, `make gello ROBOT=real`,
-  match the pose, `make gello-enable`.
+  the arm. Ctrl+C in terminal 3, plug it back, start `make gello` again
+  with the same options, match the pose, `make gello-enable`.
+- **The driver doesn't recover:** check Desk for errors.
 
 Use the original driver (`make real-driver`, without `PATCHED=1`): the
-patch hasn't been tested on the robot.
+patched one hasn't been tried on the robot.
