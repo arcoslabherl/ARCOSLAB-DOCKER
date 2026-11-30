@@ -32,7 +32,9 @@ from std_msgs.msg import Bool
 MAX_DEGREES = 10.0
 MARGIN = 0.1          # rad, as the calibrator's joint_limit_margin
 STILL = 0.002         # rad, largest change for the arm to count as still
-REACHED = 0.005       # rad, measured position close enough to the goal
+REACHED = 0.015       # rad (0.86 deg), measured position close enough to the goal:
+                      # J6 (camera) stops 0.3-0.4 deg short, J2/J4 (arm load) 0.5-0.55
+                      # (2026-11-23, 11-30). The gap is printed anyway.
 MOVE_TIMEOUT = 10.0   # s, each way
 HOLD = 1.0            # s, at the target
 RATE = 20.0           # Hz, posref
