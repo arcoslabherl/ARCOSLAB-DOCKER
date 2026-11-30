@@ -66,6 +66,12 @@ gello_calibrator:
 
     enable_tolerance: 0.1    # rad, largest GELLO-Panda difference to enable
     max_sample_change: 0.5   # rad, a larger GELLO jump disables control
+    # A joint's target only changes when the GELLO moved more than this from
+    # the last target sent. The servos' reading flickers by +-1 tick
+    # (0.088 deg) around the shaft's position, i.e. swings of up to 2 ticks,
+    # and the Panda followed it (J2, 2026-11-30: the whole arm trembling;
+    # 1.5 ticks still let 2-tick swings through). ~2.9 ticks.
+    deadband: 0.0044         # rad (0.25 deg); 0 = off
     data_timeout: 0.3        # s, control disables if data stops
     status_interval: 0.5     # s, how often the status is logged
 

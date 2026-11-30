@@ -82,6 +82,32 @@ def mask_targets(targets, hold, active, max_range):
     return masked
 
 
+def deadband(targets, last_sent, band):
+    """The targets with the GELLO's reading noise taken out, per joint.
+
+    last_sent: what was sent last (None: nothing yet, send the targets).
+    Backlash model: a joint's value only moves when the target gets more
+    than band (rad) away from it, and then it follows the target band
+    behind, continuously. Noise within the band is ignored (the servos'
+    reading flickers by +-1 tick, 0.088 deg, and the Panda followed it:
+    J2 on 2026-11-30, the whole arm trembling). A move passes through
+    smoothly, at most band behind. Sending the target itself whenever it
+    left the band instead made the arm move in band-sized steps (felt and
+    heard on J2). band 0 sends everything.
+    """
+    if last_sent is None or band <= 0.0:
+        return list(targets)
+    sent = []
+    for target, last in zip(targets, last_sent):
+        if target > last + band:
+            sent.append(target - band)
+        elif target < last - band:
+            sent.append(target + band)
+        else:
+            sent.append(last)
+    return sent
+
+
 def joint_jumped(current, previous, max_change):
     """Whether any joint moved more than max_change since the last sample."""
     if previous is None:

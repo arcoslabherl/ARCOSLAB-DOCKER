@@ -207,3 +207,86 @@ def test_robot_ready_needs_a_recent_status():
 def test_robot_ready_reports_the_problem():
     problem = "robot in emergency stop (reflex or error)"
     assert safety.robot_ready(problem, 10.0, 10.0, 1.0, "/status") == (False, problem)
+
+
+# Deadband: the GELLO encoder's one-tick flicker (360/4096 deg) must not reach
+# the robot, a real move must.
+TICK = math.radians(360.0 / 4096.0)
+BAND = CALIBRATOR["deadband"]
+
+
+def test_deadband_covers_two_tick_swings_and_stays_small():
+    # +-1 tick of reading noise means swings of 2 ticks; 0.3 deg is the
+    # largest tracking error we accept from it
+    assert 2 * TICK < BAND <= math.radians(0.3)
+
+
+def test_deadband_ignores_plus_minus_one_tick_noise():
+    last = [0.1] * 7
+    assert safety.deadband([0.1 + 2 * TICK] * 7, last, BAND) == last
+    assert safety.deadband([0.1 - 2 * TICK] * 7, last, BAND) == last
+
+
+def test_deadband_sends_everything_before_the_first_command():
+    targets = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
+    assert safety.deadband(targets, None, BAND) == targets
+
+
+def test_deadband_ignores_a_one_tick_flicker():
+    last = [0.1] * 7
+    flicker = [0.1 + TICK] * 7
+    assert safety.deadband(flicker, last, BAND) == last
+    assert safety.deadband([0.1 - TICK] * 7, last, BAND) == last
+
+
+def test_deadband_follows_a_real_move_per_joint_band_behind():
+    last = [0.1] * 7
+    moved = [0.1, 0.1 + 4 * TICK, 0.1 - 0.05, 0.1 + TICK, 0.1, 0.1, 0.1 + 0.5]
+    sent = safety.deadband(moved, last, BAND)
+    assert sent[1] == pytest.approx(moved[1] - BAND)
+    assert sent[2] == pytest.approx(moved[2] + BAND)
+    assert sent[6] == pytest.approx(moved[6] - BAND)
+    assert sent[0] == last[0] and sent[3] == last[3]
+
+
+def test_deadband_moves_continuously_not_in_band_sized_steps():
+    # A slow move in 1-tick steps: once past the band, every step moves
+    # the output by one tick, never by a whole band
+    last = [0.0] * 7
+    steps = []
+    for step in range(1, 21):
+        sent = safety.deadband([step * TICK] * 7, last, BAND)
+        steps.append(sent[0] - last[0])
+        last = sent
+    assert max(steps) < 2 * TICK
+    assert last[0] == pytest.approx(20 * TICK - BAND)
+
+
+def test_deadband_settles_under_plus_minus_one_tick_noise():
+    # After a move, +-1 tick of noise around the stop moves the output at
+    # most once more (up to the noise's edge) and then never again
+    last = [0.5 - BAND] * 7   # just arrived at 0.5 from below
+    moves = 0
+    for noise in [TICK, -TICK, TICK, 0.0, -TICK, TICK, TICK, -TICK] * 3:
+        sent = safety.deadband([0.5 + noise] * 7, last, BAND)
+        moves += sent[0] != last[0]
+        last = sent
+    assert moves <= 1
+
+
+def test_deadband_zero_is_off():
+    last = [0.1] * 7
+    flicker = [0.1 + TICK] * 7
+    assert safety.deadband(flicker, last, 0.0) == flicker
+
+
+def test_deadband_tracks_a_slow_move_without_drift():
+    # A move of 20 ticks in 1-tick steps: the output follows in >1-tick
+    # steps and ends within one band of the input, never further
+    last = None
+    sent = [0.0] * 7
+    for step in range(1, 21):
+        targets = [step * TICK] * 7
+        sent = safety.deadband(targets, last, BAND)
+        last = sent
+        assert all(abs(t - s) <= BAND + 1e-12 for t, s in zip(targets, sent))
