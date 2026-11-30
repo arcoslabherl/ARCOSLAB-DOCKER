@@ -77,6 +77,8 @@ class GelloCalibrator(Node):
         # The robot's commanded pose at enable: inactive joints hold it, and
         # active ones stay within active_range of it
         self.hold = None
+        # The last targets sent while enabled (deadband); None before the first
+        self.last_targets = None
 
         self.robot_problem = None
         self.robot_status_time = None
@@ -199,6 +201,7 @@ class GelloCalibrator(Node):
             "joint_limit_margin": DOUBLE,
             "enable_tolerance": DOUBLE,
             "max_sample_change": DOUBLE,
+            "deadband": DOUBLE,
             "data_timeout": DOUBLE,
             "status_interval": DOUBLE,
             "gripper_topic": STRING,
@@ -240,6 +243,7 @@ class GelloCalibrator(Node):
         self.panda_upper = list(params["panda_joint_upper"])
         self.enable_tolerance = params["enable_tolerance"]
         self.max_sample_change = params["max_sample_change"]
+        self.deadband = params["deadband"]
         self.data_timeout = params["data_timeout"]
         self.status_interval = params["status_interval"]
         self.gripper_topic = params["gripper_topic"]
@@ -340,10 +344,13 @@ class GelloCalibrator(Node):
         if not self.enabled:
             return
 
-        targets = safety.mask_targets(
-            safety.clip_to_limits(
-                positions, self.panda_lower, self.panda_upper),
-            self.hold, self.active, self.active_range)
+        targets = safety.deadband(
+            safety.mask_targets(
+                safety.clip_to_limits(
+                    positions, self.panda_lower, self.panda_upper),
+                self.hold, self.active, self.active_range),
+            self.last_targets, self.deadband)
+        self.last_targets = targets
 
         output = JointState()
         output.header.stamp = self.get_clock().now().to_msg()
@@ -461,6 +468,7 @@ class GelloCalibrator(Node):
 
     def disable(self):
         self.enabled = False
+        self.last_targets = None
 
         # The robot keeps moving to the last goal it received, so make it
         # stop where it is now. Its trajectory generator brakes smoothly.
@@ -529,6 +537,7 @@ class GelloCalibrator(Node):
 
         # Before enabling: the GELLO callback reads it as soon as enabled
         self.hold = list(self.panda_commanded)
+        self.last_targets = None
         self.enabled = True
         self.gripper.reset()
 
