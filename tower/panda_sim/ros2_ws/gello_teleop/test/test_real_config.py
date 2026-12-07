@@ -62,3 +62,21 @@ def test_grasp_only_on_the_real_robot():
 def test_gripper_speed_within_the_hand_s_limit_per_finger():
     # Datasheet: 50 mm/s per finger
     assert 0.0 < REAL_CALIBRATOR["gripper_speed"] <= 0.05
+
+
+def test_gripper_max_width_within_the_homed_width():
+    # The Hand homed at 75.2 mm (2026-11-23); a wider 'move' fails
+    assert 0.0 < REAL_CALIBRATOR["gripper_max_width"] <= 0.0752
+
+
+def test_grasp_starts_before_the_fingers_can_reach_an_object():
+    # In the 'move' zone the fingers close from max_width down to
+    # max_width * (1 - threshold); a failed 'move' on contact can take the
+    # driver down, so the grasp must start while the opening is still wide
+    threshold = REAL_CALIBRATOR["gripper_grasp_threshold"]
+    release = REAL_CALIBRATOR["gripper_grasp_release"]
+    free_opening = REAL_CALIBRATOR["gripper_max_width"] * (1.0 - threshold)
+    assert threshold <= 0.5
+    assert free_opening >= 0.035
+    # Hysteresis: release below the grasp point, both inside the trigger
+    assert 0.0 < release < threshold < 1.0

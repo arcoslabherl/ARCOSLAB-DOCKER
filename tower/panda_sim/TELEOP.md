@@ -116,7 +116,7 @@ first L1 run. With `JOINTS`, only those joints follow the GELLO, at most
     make gello ROBOT=real GRIPPER=off JOINTS=7 RANGE=5   # first sessions: one joint
 
 Move the GELLO to the **arm's** pose until terminal 3 prints
-`GELLO matches the Panda: READY to enable` (within 2°; with `JOINTS`,
+`GELLO matches the Panda: READY to enable` (within 1°; with `JOINTS`,
 only those joints). `GRIPPER=off` leaves the gripper alone.
 
     # Terminal 2

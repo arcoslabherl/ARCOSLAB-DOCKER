@@ -34,8 +34,8 @@ there; the nodes only do the ROS part.
 Settings are in `config/gello_panda.yaml`, commented. With
 `make gello ROBOT=real`, `config/panda_real.yaml` is loaded on top: the
 real robot's topics (`/asimilar/...`), grasp mode on, slower gripper
-(0.05 m/s) and a 2° enable tolerance. It may only make a safety setting
-stricter, never looser (`make test-unit` checks it).
+(0.05 m/s, opens to 75 mm, grasps from half the trigger) and a 1° enable
+tolerance. It may only make a safety setting stricter, never looser (`make test-unit` checks it).
 
 ## `make gello` options
 
@@ -81,7 +81,7 @@ Enabling (`make gello-enable`) is refused unless:
 - the robot reports itself enabled, without an emergency stop;
 - no other node publishes `posref`;
 - every joint is within `enable_tolerance` of the Panda (0.1 rad in the
-  simulator, 2° on the real Panda), and the trigger within 15 mm of the
+  simulator, 1° on the real Panda), and the trigger within 15 mm of the
   gripper's width. While it waits, the GELLO terminal says which joint
   to move and which way, e.g. `J2 8 deg, tilt the arm forward`.
 
@@ -100,12 +100,14 @@ After that, match the pose again before enabling.
 ## Gripper
 
 While enabled, the gripper follows the trigger: released is open
-(0.08 m), pressed is closed. Each move must finish before the next, so it
-follows in 1 mm steps; a full squeeze takes about 0.8 s.
+(0.08 m; 0.075 on the real Hand), pressed is closed. Each move must finish
+before the next, so it follows in 1 mm steps; a full squeeze takes about 0.8 s.
 
-On the real Panda (`gripper_grasp: true`), pressing past 90% grasps with
-force, and holds until the trigger goes below 80%. It's off in the
-simulator, where a grasp with nothing to hold never finishes.
+On the real Panda (`gripper_grasp: true`), pressing past 50% grasps with
+force (20 N), and holds until the trigger goes below 40%. The grasp starts
+that early so the fingers never meet an object during a `move`, which
+fails on contact. It's off in the simulator, where a grasp with nothing to
+hold never finishes.
 
 ## Topics and services
 

@@ -24,8 +24,18 @@ gello_calibrator:
     # libfranka's speed is per finger or for the width, and 0.05 is within
     # the limit either way. Raise it at the lab if 'move' at 0.1 works.
     gripper_speed: 0.05         # m/s
+    # The Hand reported 75.2 mm after homing (2026-11-23). Asking for more
+    # fails the 'move', and the driver doesn't catch a failed gripper
+    # command. Check the driver's 'Gripper callback: <width>' at start.
+    gripper_max_width: 0.075    # m
+    # 'grasp' from half the trigger: in the 'move' zone the fingers must not
+    # reach an object (a failed 'move' can take the driver down). 0.5 leaves
+    # the free range 75..37 mm; below that the grasp stops at the object.
+    gripper_grasp_threshold: 0.5
+    gripper_grasp_release: 0.4
 
     # Stricter than the sim's 0.1 rad (5.7 deg): enabling with a gap makes
-    # the arm travel it at once, with nobody moving the GELLO. Safety
-    # settings may only be stricter here (test_real_config.py).
-    enable_tolerance: 0.035     # rad, 2 deg
+    # the arm travel it at once, with nobody moving the GELLO (on J2/J1 the
+    # whole arm tips, 2026-11-30). Safety settings may only be stricter
+    # here (test_real_config.py).
+    enable_tolerance: 0.0175    # rad, 1 deg
