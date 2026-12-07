@@ -1,12 +1,28 @@
-# TeleVision: ZED video to the Apple Vision Pro
+# TeleVision: ZED video to the Apple Vision Pro, camera that follows the head
 
 Stereo video from a ZED Mini to a WebXR headset (Apple Vision Pro), based
 on [Open-TeleVision](https://github.com/OpenTeleVision/TeleVision). The
 headset's head pose comes back as the ROS topic `/television/head_pose`
-(`geometry_msgs/PoseStamped`, X forward, Y left, Z up).
+(`geometry_msgs/PoseStamped`, X forward, Y left, Z up), and the ZED's
+2-servo mount follows it.
 
-Runs in Docker on any Linux machine with an NVIDIA GPU. Commands from this
-folder; `make help` lists them.
+Runs in Docker on any Linux machine with an NVIDIA GPU. All commands from
+this folder; `make help` lists them.
+
+## What you need
+
+- A Linux machine with an NVIDIA GPU (driver >= 570), Docker, and a free
+  **USB 3 port** for the ZED.
+- The ZED Mini with its own USB 3 cable, plugged **directly into the
+  machine**. Through a hub or dock only the ZED's sensors show up and the
+  camera fails to open (`lsusb -d 2b03:` must list two lines, `camera`
+  and `HID Interface`).
+- The camera mount's U2D2 (serial `FTBEO5IA`; the GELLO's is `FTBEO7H2`),
+  plugged into the machine too.
+- The headset on a **5 GHz Wi-Fi that reaches the machine**. The lab's
+  Wi-Fi is 2.4 GHz only: it works, with more and uneven delay. The
+  machine's own hotspot (below) is what gave the low delay measured on
+  2026-12-07 (a pair of images takes 3 ms to send, 60 pairs/s).
 
 ## Once per machine
 
@@ -18,73 +34,136 @@ folder; `make help` lists them.
        sudo nvidia-ctk runtime configure --runtime=docker
        sudo systemctl restart docker
 
-2. Build and start:
+2. Build and start (plug the ZED in first):
 
        make setup
-       make udev        # sudo: lets the container open the ZED
+       make udev           # sudo: lets the container open the ZED
+       make usb-latency    # sudo: the mount's U2D2 answers in 1 ms, not 16
 
-3. HTTPS certificate (the headset only opens WebXR pages over HTTPS). One of:
+3. Network for the headset. Pick one:
 
-   - **Tailscale** (machine and headset in the same tailnet, any network):
+   - **Hotspot from this machine (recommended, 5 GHz).** The Wi-Fi card
+     must support AP mode on 5 GHz (`iw list`: `* AP` under "Supported
+     interface modes" and 5xxx MHz channels). The card can't stay on the
+     lab's Wi-Fi at the same time: for internet plug an Ethernet cable
+     (the hotspot shares it with the headset).
 
-         make cert-tailscale
+         nmcli dev wifi hotspot ifname wlan0 con-name television ssid television band a channel 36 password <choose one>
 
-     Needs HTTPS certificates enabled in the tailnet's admin console. Lasts
-     90 days: rerun it when the headset says the certificate expired.
+     The machine is `10.42.0.1` on it. Later: `nmcli con up television`
+     to start it again, `nmcli con down television` to go back to the
+     normal Wi-Fi. If the headset "connects" but never gets an address,
+     the firewall is dropping its DHCP: `sudo ufw allow in on wlan0`.
+   - **Same local network** (2.4 GHz in the lab): use the machine's IP.
+   - **Tailscale** (machine and headset in the same tailnet): any network,
+     but a relay (`tailscale ping <headset>` says `via DERP`) adds delay.
 
-   - **Own CA** (same local network):
+4. HTTPS certificate (WebXR pages only open over HTTPS). One of:
+
+   - **Own CA** (hotspot or local network):
 
          make cert
 
-     Copy `certs/ca/rootCA.pem` to the headset (AirDrop, mail) and install it:
-     Settings > General > VPN & Device Management (install the profile), then
-     Settings > General > About > Certificate Trust Settings (turn it on).
-     Rerun `make cert` if the machine's address changes.
+     It covers this machine's addresses (`HOSTS="..."` to add, e.g.
+     `10.42.0.1`). Get `certs/ca/rootCA.pem` to the headset: the easiest
+     is to serve it,
+
+         mkdir -p /tmp/ca && cp certs/ca/rootCA.pem /tmp/ca/ && python3 -m http.server 8000 --directory /tmp/ca --bind <this machine's IP>
+
+     then on the headset open `http://<ip>:8000/rootCA.pem` in Safari and
+     allow the profile download. Then: Settings > General > VPN & Device
+     Management > the `mkcert` profile > Install; then Settings > General >
+     About > Certificate Trust Settings > turn `mkcert` on. "Certificate
+     Trust Settings" only appears once the profile is installed. Stop the
+     HTTP server afterwards (Ctrl+C). Rerun `make cert` if the address
+     changes. To use the same CA on another machine (no new profile on the
+     headset), copy `certs/ca/` there before its `make cert`.
+   - **Tailscale:** `make cert-tailscale` (HTTPS enabled in the tailnet's
+     admin console; lasts 90 days).
 
    Never commit or share `certs/`: it holds the private keys.
 
-4. On the headset: Settings > Apps > Safari > Advanced > Feature Flags >
+5. On the headset: Settings > Apps > Safari > Advanced > Feature Flags >
    WebXR on.
 
-5. Open TCP port 8012 in the firewall, if there is one
-   (`sudo ufw allow 8012`).
+6. Firewall, if there is one: `sudo ufw allow in on wlan0` for the hotspot,
+   or `sudo ufw allow 8012` (and 8000 while serving the CA) otherwise.
 
 ## Each session
 
-1. Plug the ZED in (USB 3), then `make run`.
-2. `make stream`. On the headset, open in Safari
-   `https://<machine>:8012` (e.g. `https://tower.tail219772.ts.net:8012`),
-   then "Enter VR". Bookmark it.
-   `<machine>`: its Tailscale name (`make cert-tailscale` prints the
-   address), or its IP with `make cert`.
-3. `make stop` at the end.
-
-With Tailscale, `tailscale ping <headset>` should say `via <ip>:<port>`:
-`via DERP` means a relay, with more delay.
+1. ZED directly in a USB 3 port, mount's U2D2 in, then `make run` (the
+   container takes the devices present at that moment: if you plug the
+   ZED in later, `make stop && make run`).
+2. Hotspot on (`nmcli con up television`), headset on it.
+3. `make stream`. The log must say `camera 60 fps`. On the headset, Safari:
+   `https://10.42.0.1:8012` (or the machine's address), "Enter VR".
+   Bookmark it. "This connection is not private" = the CA isn't trusted
+   yet (step 4 above).
+4. Camera that follows the head: next section.
+5. `make stop` at the end. `nmcli con down television` for the normal Wi-Fi.
 
 Without the ZED or the headset: `make stream-fake` (test pattern: `L` in the
-left eye, `R` in the right one, the orange bar in front of the grid). Then
+left eye, `R` in the right one, the orange bar in front of the grid), then
 `make test-stream` checks it like a headset would, or open
 `https://localhost:8012` in a browser on this machine.
-`make head-echo` prints the head pose while a headset is connected.
+`make head-echo` prints the head pose while a headset is in VR.
 
-## Camera that follows the head (in testing)
+## Camera that follows the head
 
-The ZED's mount has 2 servos (ID 1 up/down, ID 2 left/right) on their own
-U2D2. With `make stream` running and the headset in VR:
+The ZED's mount has 2 servos (ID 1 up/down, ID 2 left/right). With
+`make stream` running, in a second terminal:
 
-1. Move the camera to neutral by hand (`make neck-read` shows the angles;
-   neutral in `ros2_ws/television_teleop/config/neck.yaml`). Ctrl+C.
-2. `make neck`: dry run, prints where it would move the servos. Nothing moves.
-   With the headset on, look forward and keep still until it says
-   "Reference set": that is the camera's neutral left/right. Up/down
-   follows the head's tilt from horizontal (head level = camera level).
-3. `make neck LIVE=1`: the servos follow the head, at most 3° from
-   neutral (`RANGE=...`), 4°/s. Ctrl+C turns the torque off.
+1. **Camera to neutral by hand** (torque is off):
 
-It stops by itself (torque off) when the head pose stops for 2 s or a
-servo can't reach its goal. `make test-neck` checks all this with fake
-servos.
+       make neck-read
 
-Settings (resolution, rates, JPEG quality):
-`ros2_ws/television_teleop/config/stream.yaml`, then restart `make stream`.
+   shows the angles live; turn and tilt the camera until it reads about
+   yaw 55 and pitch 275 (within 5°, or `make neck` refuses). Ctrl+C.
+   The servos only accept 0..360°, so the camera's "forward" can't sit
+   near yaw 0: if it does, turn the mount's base instead of the camera.
+2. **Dry run** (nothing moves), headset on, in VR:
+
+       make neck
+
+   Face the direction the camera points, look straight ahead and keep
+   still for 1 s until `Reference set`: that head direction becomes the
+   camera's neutral. Turn left, right, up, down and check the goals'
+   signs. Don't turn your body during a run. Ctrl+C.
+3. **Live:**
+
+       make neck LIVE=1
+
+   Defaults (worked on 2026-12-07): up to 40° from neutral (cut to the
+   mount's ends: pitch stops 23° up), 60°/s, 20 Hz, P gain 800. For a run:
+   `RANGE=10 SPEED=10` (a new mount or machine: start there), `RATE=`,
+   `P_GAIN=`, `I_GAIN=`. Ctrl+C turns the torque off; if it couldn't,
+   `make neck-off`.
+
+It stops by itself (torque off) when: the head pose stops for 2 s (headset
+off or out of VR), a servo stays more than 5° + 0.3 s of travel from its
+goal (stuck or pushed; at 60°/s that is 23°), a servo reports a hardware
+error, or the bus fails. The log prints `head yaw/pitch`, each servo's
+`goal` and `now`, and every 5 s `Bus time per tick` (must stay below the
+period: at 20 Hz it is ~24 of 50 ms; 30 Hz doesn't fit yet).
+`make test-neck` checks all this with fake servos.
+
+## Delay: what to look at
+
+Every 5 s the stream logs, per pair of images sent: `waited` (camera
+grab to its turn), `encoded` (JPEG) and `sent` (the websocket send: the
+network's time for one pair), and `delivered/s`. On the laptop's 5 GHz
+hotspot, 2026-12-07: `waited 8 ms, encoded 3 ms, sent 3 ms` at 30 pairs/s,
+and 60 pairs/s (now the default) felt better. `SLOW NETWORK` means the
+headset's link can't keep up: 5 GHz, or lower `QUALITY` / `RES`. The
+headset only ever gets the newest pair; older ones are dropped, never
+queued. What's left is the camera's own capture and the headset's
+rendering, which we don't control.
+
+Settings: `ros2_ws/television_teleop/config/stream.yaml` and `neck.yaml`,
+then restart. For one run: `make stream HZ=30 QUALITY=60 RES=VGA ROWS=1`,
+`make neck LIVE=1 RANGE=... SPEED=... RATE=...`.
+
+## Tests
+
+`make test-unit` (no hardware), `make test-stream` (against
+`make stream-fake`), `make test-neck` (fake servos and head).
