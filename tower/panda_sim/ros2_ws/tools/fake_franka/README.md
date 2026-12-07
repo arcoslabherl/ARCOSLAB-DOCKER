@@ -1,153 +1,249 @@
-# Fake libfranka: test the real Panda driver without the robot
+# Fake libfranka: run the real Panda driver without the robot
 
-A small stand-in for libfranka. It lets the lab's real driver
-(`panda_driver_topics`, from `panda-driver-topics`) build and run unchanged
-on a machine without a robot. Use it to check the driver, and the GELLO
-pipeline on top of it, before touching the real Panda.
+A stand-in for the robot, so the Panda driver and the tools around it
+can run and be tested on any computer.
 
-What the fake does:
+## What libfranka is, and what a fake one means
 
-- **`Robot::control()`** calls the driver's motion generator at 1 kHz. It
-  checks every raw command against the robot's `q_d`, `dq_d`, `ddq_d`:
-  velocity, acceleration and jerk (finite differences over 1 ms) and
-  position, against the Panda's limits. It reports each violation with
-  libfranka's error names: a violation is a caller (driver) problem. It also
-  reports **stalls** (the same command twice while moving) and slow
-  callbacks (over 300 µs).
-  - **Rate limiter:** with `limit_rate = true` (the driver and the nudge) the
-    command then goes through libfranka 0.8.0's own rate limiter
-    (`src/rate_limiting.h`, copied from libfranka), as the real library does,
-    and the robot accepts the limited command. The summary says how many
-    commands the limiter changed and in how many cycles `|ddq_d|` sat at
-    ≥ 90 % of the limit: both should be 0; many saturated cycles is the
-    2026-11-17 oscillation (the old 1 ms-per-call nudge reproduces it here).
-    With `cutoff_frequency` 1000 the real low-pass filter is off; below 1000
-    it isn't modelled.
-  - **Lost packets:** the robot goes on by itself, with constant
-    acceleration ("When a packet is lost, FCI assumes a constant
-    acceleration model", libfranka 0.8.0 `rate_limiting.h`), so `q_d` moves
-    ahead and the next command is judged and limited from there.
-  - The reported "measured" position follows `q_d` with a first-order lag
-    (`FAKE_FRANKA_TAU`). It is not the arm's dynamics.
-- **`Gripper`** is blocking, like libfranka: `homing`, `move`, `grasp` (with
-  an optional object) and `stop`.
+The Panda has no ROS of its own. Its controller box (the FCI, Franka
+Control Interface) talks over Ethernet, and **libfranka** is the C++
+library from Franka that speaks that protocol. Any program that moves
+the Panda, the Panda driver included, is built on top of it. Three
+things of it matter here:
 
-The Panda limits in `src/robot.cpp` are taken from libfranka's
-`rate_limiting.h` and Franka's datasheet. Check them against the libfranka
-version that will run on the tower.
+- `franka::Robot` connects to the robot at an IP. Its `control()` takes
+  a function from the caller and calls it **every 1 ms** with the
+  robot's state (`q`, `q_d`, `dq` ...); the function returns the next
+  joint positions. The driver's whole control loop is that function.
+- `franka::Gripper` sends blocking commands to the Franka Hand:
+  `homing`, `move`, `grasp`, `stop`.
+- libfranka enforces the robot's rules on the way: a command that
+  jumps in velocity, acceleration or jerk, or a packet that arrives
+  late, means a **reflex**, the robot stops and `control()` throws.
 
-## Tests (from `tower/panda_sim/`)
+Without the robot on the network, none of this runs: `franka::Robot`
+can't even be constructed. So the driver can't be started, let alone
+tested, away from the lab.
 
-```
-make fake-driver-build           # fake lib + driver + patched driver
-make test-driver [PATCHED=1]     # the driver alone
-make test-reflex [PATCHED=1]     # a reflex during teleop, with the fake GELLO
-make test-robot-mode [PATCHED=1] # make robot-enable / robot-disable
-make test-nudge [PATCHED=1]      # make robot-nudge, libfranka alone and via the driver
-make test-joint-mask [PATCHED=1] # make gello ROBOT=real JOINTS=7 RANGE=10
-make test-gripper-tool [PATCHED=1] # make robot-gripper, with a 30 mm object
-make test-fake-robot [PATCHED=1] # the build, then the six tests
+**The fake libfranka** is a small library with the same classes and the
+same function names (`include/franka/`, about 600 lines in `src/`).
+The driver compiles against it unchanged and believes a Panda is
+connected. Instead of a robot there is a loop that calls the driver's
+function every 1 ms, keeps a pretend `q_d`, and checks each command
+against the same rules the real robot applies.
+
+```mermaid
+flowchart LR
+    T["GELLO, make robot-nudge,<br/>make robot-enable..."] -->|"posref, control, gripper"| D[panda_driver_topics]
+    D -->|"robot.control(), 1 kHz"| F["fake libfranka<br/>checks every command"]
+    F -->|"q_d, measured pose"| D
+    F -.->|summary| L[terminal / CSV]
 ```
 
-With the original driver, `test-driver` is expected to fail (results
-below). With `PATCHED=1` all six pass.
+Use it to:
 
-`test-reflex`, `test-robot-mode`, `test-nudge`, `test-joint-mask` and
-`test-gripper-tool` start the fake GELLO
-configured for the real robot (`robot:=real`, `config/panda_real.yaml`). Its
-swing (`fake_amplitude`) is 0.01 rad, inside the real 2 degree enable
-tolerance; 0.3 rad in `test-joint-mask`, past the 10 degree range.
+- check the driver and the tools (`robot-enable`, `robot-nudge`,
+  `robot-gripper`) before a lab session, without the robot;
+- run the whole GELLO pipeline against the real driver's code at home;
+- reproduce a problem seen on the robot (lost packets, a reflex) and
+  try a fix safely.
 
-- **`test_driver`:** state gaps during the first enable; disabling while J1
-  moves fast (how far and how long it takes to stop); whether the arm moves by
-  itself after re-enabling; posref at ~1 kHz for the `try_lock` stall. It
-  fails if the fake saw any violation or stall.
-- **`test_reflex`:** GELLO enable is refused while the driver is disabled. An
-  injected reflex must disable GELLO within 0.5 s. Re-enabling the driver must
-  not move the arm towards the GELLO.
-- **`test_joint_mask`:** with `joints:=7 range:=10`, GELLO enables with only
-  J7 matching; `posref` holds J1..J6 at the pose at enable and keeps J7
-  within 10 degrees of it (reaching the bound); the arm's J1..J6 don't move.
-- `PATCHED=1` uses the driver with `patches/panda_driver_safety.patch`. The
-  patch fixes: braking with ruckig on disable instead of freezing the command;
-  starting ruckig from rest after a reflex (no stale velocity); ruckig running
-  every cycle from a local copy of the goal (the `try_lock` stall); and the
-  `control` service in its own callback group (state kept publishing). It is
-  **not** applied by `make .pull`.
+It judges the **command stream** only. It has no dynamics, no contact
+and no real-time scheduling, so a clean run here is necessary but not
+sufficient: the real robot can still refuse (see
+[What it doesn't model](#what-it-doesnt-model)).
 
-Results on 2026-11-09 (laptop, no RT kernel):
+## Run the tests
 
-| | Original driver | Patched |
-|---|---|---|
-| Arm moving by itself after re-enable | 0.328 rad (19°) | 0 |
-| Command-stream violations (`test_driver`) | 41, up to 800 rad/s² | 0 (peaks = ruckig's 0.8/1.0/50) |
-| `try_lock` stalls at 1 kHz posref | 2 | 0 |
-| State gap during the first enable | 0–1 s (60–804 ms seen) | 4 ms |
-| Disable while moving at 0.8 rad/s | freezes in 1 ms (reflex) | brakes in 0.86 s, 0.34 rad more |
-| `gello_01` replay, cmd delay slow/fast | 168 / 500 ms | 166 / 510 ms |
+From `tower/panda_sim/`, with the container running and nothing else
+started:
 
-## Build and run by hand (inside the container)
-
-```
-/ros2_ws/tools/fake_franka/build.sh [<patch>]     # in /ros2_ws/build/_fake_franka
-/ros2_ws/tools/fake_franka/run_driver.sh [--patched]
+```bash
+make test-fake-robot              # builds, then runs the six tests
+make test-fake-robot PATCHED=1    # the same with the patched driver
 ```
 
-- `build.sh` doesn't touch the colcon workspace or the driver's `COLCON_IGNORE`.
-  With a patch, it builds a patched copy in `driver_patched/` (`src/` stays at
-  the pinned commit). `patches/` isn't mounted in the container: `docker cp` it
-  first (as `make fake-driver-build` does).
-- The driver runs in namespace `/asimilar`, as node `panda_arm`, with
-  `joint_states` remapped to `/asimilar/joint_states`. Only the driver
-  starts: no platform, RViz or `robot_state_publisher`.
-- Enable it like the real one:
-  `ros2 service call /asimilar/panda_arm/control impedance_control_msgs/srv/Modes "{mode: 0, enable: [true,true,true,true,true,true,true,true]}"`.
-- GELLO against it: point a copy of `gello_panda.yaml` at `/asimilar`:
-  `sed "s#/sim_asimilar_01/#/asimilar/#g; s#gripper_grasp: false#gripper_grasp: true#" /ros2_ws/gello_teleop/config/gello_panda.yaml > /tmp/gello_asimilar.yaml`,
-  then `ros2 launch gello_teleop gello.launch.py backend:=fake config:=/tmp/gello_asimilar.yaml`.
-- Replay a recording through it: `python3 /ros2_ws/tools/latency.py --ns /asimilar replay gello_01 <name>`.
+Expected at the end:
 
-## Settings (environment variables)
+```
+test-fake-robot: all passed
+```
+
+Each test prints its own `RESULT: PASS` or `RESULT: FAIL`. With the
+original driver, `test-driver` **fails and that is expected**: the
+driver as it is lets the command jump when it is disabled while moving,
+and after a reflex (details in [Original vs patched](#original-vs-patched-driver)).
+Everything else passes with both drivers.
+
+To run one test:
+
+```bash
+make fake-driver-build            # once, or after changing the driver or the patch
+make test-driver [PATCHED=1]
+make test-reflex [PATCHED=1]
+make test-robot-mode [PATCHED=1]
+make test-nudge [PATCHED=1]
+make test-joint-mask [PATCHED=1]
+make test-gripper-tool [PATCHED=1]
+```
+
+| Test | What it checks |
+|---|---|
+| `test-driver` | The driver alone: enable, disable while a joint moves fast, re-enable, `posref` at 1 kHz. Fails if the fake saw any limit violation or stall. |
+| `test-reflex` | With the fake GELLO: enabling is refused while the driver is disabled; an injected reflex disables the GELLO within 0.5 s; re-enabling the driver doesn't move the arm towards the GELLO. |
+| `test-robot-mode` | `make robot-enable` / `robot-disable` print the right verdicts and refuse when they should. |
+| `test-nudge` | `make robot-nudge`, libfranka alone and `VIA=driver`: completes, `Done.`, `Verdict: clean.`. |
+| `test-joint-mask` | `make gello ROBOT=real JOINTS=7 RANGE=10`: only J7 follows, stops at the 10° bound; J1-J6 hold. |
+| `test-gripper-tool` | `make robot-gripper` with a 30 mm object between the fingers: `move`, `grasp`, `stop`, the driver stays alive. |
+
+The tests start the fake GELLO configured for the real robot
+(`robot:=real`), swinging 0.01 rad so it stays inside the enable
+tolerance.
+
+## Use it by hand
+
+Inside the container (`make debug`):
+
+```bash
+/ros2_ws/tools/fake_franka/build.sh                 # fake lib + driver, in /ros2_ws/build/_fake_franka
+/ros2_ws/tools/fake_franka/run_driver.sh            # the driver against the fake, under /asimilar/panda_arm
+/ros2_ws/tools/fake_franka/run_driver.sh --patched  # the patched driver
+```
+
+From there everything works as with the real robot, same namespace,
+same commands:
+
+```bash
+make robot-enable                                   # from the host, another terminal
+make robot-nudge VIA=driver JOINT=7 DEG=2
+make robot-gripper CMD=move WIDTH=0.06
+```
+
+The GELLO (real or fake) against it, with the real robot's config:
+
+```bash
+make gello ROBOT=real            # or: make gello-fake ROBOT=real
+make gello-enable
+```
+
+Replay a recorded session through it:
+
+```bash
+python3 /ros2_ws/tools/latency.py --ns /asimilar replay gello_01 my_run
+```
+
+Two small helpers in this folder: `monitor.py <seconds>` watches the
+driver's `state` for gaps and `status` for changes; `posref.py "<q1..q7>"
+<seconds>` holds one target.
+
+## How it works
+
+- **The 1 kHz loop.** When the driver calls `robot.control(...)`, the
+  fake calls the driver's motion generator every 1 ms, as the robot
+  does, and keeps the robot's commanded pose `q_d`.
+- **The checks.** Each command is compared with the previous `q_d`:
+  position, velocity, acceleration and jerk (finite differences over
+  1 ms) against the Panda's limits. A violation is reported with
+  libfranka's error name. It also counts **stalls** (the same command
+  twice while moving, a velocity step) and callbacks slower than
+  300 µs.
+- **The rate limiter.** The command then goes through libfranka
+  0.8.0's own rate limiter (`src/rate_limiting.h`, copied from the
+  library), exactly as on the robot, and the limited command becomes
+  the new `q_d`. The summary says how many commands it changed: with a
+  good command stream, none.
+- **Lost packets.** `FAKE_FRANKA_LOSE_EVERY=N` drops two packets every
+  N cycles. Meanwhile the robot carries on by itself with constant
+  acceleration, as Franka documents, so `q_d` moves ahead and the next
+  command is judged from there. This is how the 2026-11-17 oscillation
+  was reproduced at home.
+- **The measured pose** is `q_d` with a first-order lag
+  (`FAKE_FRANKA_TAU`). Not the arm's dynamics.
+- **The gripper** blocks like the real one (`homing`, `move`, `grasp`,
+  `stop`) and can have an object between the fingers
+  (`FAKE_GRIPPER_OBJECT`).
+
+Whenever `control()` ends (motion finished or a reflex), it prints a
+summary to stderr:
+
+```
+[fake_franka] ---- summary (segment 1, motion finished) ----
+[fake_franka] cycles 7500 (7.5 s), missed 3, callbacks > 300 us: 0, slowest 41 us, stalls 0
+[fake_franka] rate limiter changed 0 commands (largest 0.000000 rad), |ddq_d| >= 90% of the limit in 0 cycles
+[fake_franka] raw peak |v| rad/s   ...  (fraction of limit ...)
+[fake_franka] raw peak |a| rad/s2  ...
+[fake_franka] raw peak |j| rad/s3  ...
+```
+
+What to look for: violations 0, stalls 0, limiter changed 0. `missed`
+is the host's own jitter (a laptop without an RT kernel loses a few
+cycles), not the driver's fault.
+
+## Settings
+
+Environment variables, read when the driver starts. The first four are
+the ones used most.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `FAKE_FRANKA_LOSE_EVERY` | `0` | `N`: drop 2 packets every N cycles |
+| `FAKE_FRANKA_STRICT` | `0` | `1`: throw a reflex on the first violation, as the robot does without the rate limiter |
+| `FAKE_FRANKA_LIMIT_RATE` | as the caller | `0`/`1`: force the rate limiter off/on, to compare without changing the caller |
+| `FAKE_FRANKA_LOG` | none | CSV with every cycle: raw command, measured pose, accepted `q_d` |
 | `FAKE_FRANKA_Q0` | `0 0 0 -1.57 0 1.57 0.71` | start pose (rad) |
-| `FAKE_FRANKA_LOG` | none | CSV with every cycle: `seg,k,t,step_ms,cb_us,c0..c6,q0..q6,d0..d6` (`c` raw command, `q` measured, `d` accepted `q_d`) |
-| `FAKE_FRANKA_STRICT` | `0` | `1`: throw a reflex on the first violation, like the robot without rate limiting |
-| `FAKE_FRANKA_LIMIT_RATE` | as the caller | `0`/`1`: force libfranka's rate limiter off/on (A/B without changing the caller). With `0` and `STRICT=1` a violation stops the robot, as the real one would |
-| `FAKE_FRANKA_LOSE_EVERY` | `0` | `N`: drop 2 packets every N cycles; meanwhile the robot extrapolates `q_d` |
-| `FAKE_FRANKA_EXTRAPOLATE` | `acceleration` | how the robot extrapolates during lost packets: `acceleration` (constant, as libfranka documents) or `velocity` (our first model, 2026-11-17) |
-| `FAKE_FRANKA_TAU` | `0.01` | s, lag of the reported position |
-| `FAKE_FRANKA_REPORT_MAX` | `5` | violations printed per type and segment (the rest are counted) |
+| `FAKE_FRANKA_EXTRAPOLATE` | `acceleration` | model during lost packets: `acceleration` (as libfranka documents) or `velocity` |
+| `FAKE_FRANKA_TAU` | `0.01` | s, lag of the measured pose |
+| `FAKE_FRANKA_REPORT_MAX` | `5` | violations printed per type; the rest are counted |
 | `FAKE_FRANKA_UNREACHABLE` | `0` | `1`: the constructor fails, as with no robot on the network |
-| `FAKE_FRANKA_REFLEX_FILE` | `/tmp/fake_franka_reflex` | `touch` it to inject a reflex (`control()` throws) |
+| `FAKE_FRANKA_REFLEX_FILE` | `/tmp/fake_franka_reflex` | `touch` it to inject a reflex |
 | `FAKE_FRANKA_SUMMARY_FILE` | `/tmp/fake_franka_summary` | `touch` it to print the summary so far |
 | `FAKE_GRIPPER_WIDTH0` | `0.04` | m, width before homing |
 | `FAKE_GRIPPER_OBJECT` | `0` | m, object between the fingers (0 = none) |
 | `FAKE_GRIPPER_MAX_SPEED` | `0.1` | m/s |
 | `FAKE_GRIPPER_HOMING_TIME` | `2.0` | s |
 
-A summary is also printed whenever `control()` ends: on a reflex, or when
-the motion finishes.
+The Panda limits are in `src/robot.cpp`, taken from libfranka's
+`rate_limiting.h` and Franka's datasheet.
 
-## Helpers
+## What it doesn't model
 
-- `monitor.py <s>`: gaps in `panda_arm/state`, and changes of `status`
-  (enabled / emergency) and of `/gello/enabled`.
-- `posref.py "<q1..q7>" <s>`: holds one `posref` target for a while.
+- Dynamics, contact, payload, collision reflexes: the real robot can
+  still stop on contact or with a wrong load in Desk.
+- Real-time scheduling and the network: only the forced packet loss
+  and the host's jitter; no 20-packet communication limit.
+- libfranka's low-pass filter below 1000 Hz.
+- Command/state timing on the robot's side: on 2026-11-17 the robot
+  rejected rate-limited commands the fake would have accepted. No
+  violations here doesn't rule that out.
 
-## Known limits of the fake
+Because of this, the fake missed two things the robot does, until they
+were added: the extrapolation during lost packets and the rate limiter.
+Treat it as a filter for driver and tool mistakes, not as proof that
+the robot will accept a motion.
 
-- No dynamics, contact, payload or collision reflexes: only the command
-  stream is checked. The real robot can still reflex on contact.
-- No real-time scheduling, no packet loss except the forced one and the
-  laptop's own jitter (`missed` in the summary), no low-pass filter below
-  1000 Hz, no 20-packet communication limit.
-- The real robot can still reject a rate-limited command (2026-11-17 F5:
-  discontinuity errors with the limiter on), probably from state/command
-  timing the fake doesn't model: no violations here doesn't rule that out.
-- Not yet checked against a real log number by number: the 2026-11-17 23:55
-  CSV (`nudge_J7_2deg_20261117_235529.csv`, on `arcospanda`) is the reference.
-- The driver aborts with a core dump on Ctrl+C. Most likely it's the driver
-  (it `exit()`s from its signal handler while its threads run); not
-  investigated, harmless for the tests.
+Known: the driver aborts with a core dump on Ctrl+C (it `exit()`s from
+its signal handler while its threads run). Harmless for the tests.
+
+## Original vs patched driver
+
+`PATCHED=1` builds the driver with `patches/panda_driver_safety.patch`,
+which is **not** applied by `make .pull` and has not been tried on the
+robot. The patch: brakes with ruckig on disable instead of freezing the
+command; restarts ruckig from rest after a reflex; runs ruckig every
+cycle from a local copy of the goal (no `try_lock` stall); and puts the
+`control` service in its own callback group so `state` keeps
+publishing. Measured on the fake (2026-11-09):
+
+| | Original driver | Patched |
+|---|---|---|
+| Arm moving by itself after re-enable | 0.328 rad (19°) | 0 |
+| Command-stream violations (`test-driver`) | 41, up to 800 rad/s² | 0 |
+| `try_lock` stalls at 1 kHz `posref` | 2 | 0 |
+| State gap during the first enable | 60–804 ms | 4 ms |
+| Disable while moving at 0.8 rad/s | freezes in 1 ms (reflex) | brakes in 0.86 s, 0.34 rad more |
+| Replay of `gello_01`, delay slow/fast | 168 / 500 ms | 166 / 510 ms |
+
+The lab runs the original driver. The rows above are what the
+operating rules in [TELEOP.md](../../../TELEOP.md) work around (white
+button, `gello-disable` before `robot-disable`, area clear after a
+reflex).

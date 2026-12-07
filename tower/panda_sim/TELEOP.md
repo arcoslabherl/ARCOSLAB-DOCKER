@@ -11,7 +11,7 @@ folder. Installation: [README](README.md#install).
 - `make gello-disable`: the arm brakes smoothly and stays where it is.
   The normal way to end teleoperation.
 - **Never `make robot-disable` or Ctrl+C on the driver to stop the
-  arm:** with the lab's driver that triggers a reflex.
+  arm:** with the Panda driver that triggers a reflex.
 
 ## Simulator
 
