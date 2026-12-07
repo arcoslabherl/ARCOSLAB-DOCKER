@@ -34,6 +34,7 @@ ADDR_GOAL_POSITION = 116
 ADDR_PRESENT_POSITION = 132
 MODE_POSITION = 3
 PROFILE_VEL_UNIT_DEG_S = 0.229 * 360.0 / 60.0     # 0.229 rev/min
+SERVO_LAG_S = 0.3  # s: how far behind a moving goal a servo may trail
 PROFILE_ACC_UNIT_DEG_S2 = 214.577 * 360.0 / 3600.0  # 214.577 rev/min^2
 # The GELLO's U2D2: its servos have IDs 1 and 2 too
 GELLO_SERIAL = 'FTBEO7H2'
@@ -117,7 +118,9 @@ class NeckNode(Node):
             raise Stop(f'rate_hz {self.rate_hz:g}: must be in [1, 50]')
         self.start_tolerance = float(p('start_tolerance_deg', 5.0).value)
         self.head_timeout = float(p('head_timeout_s', 2.0).value)
-        self.max_error = float(p('max_error_deg', 5.0).value)
+        # A servo trails a moving goal by about SERVO_LAG_S of travel (measured
+        # 4-5 deg at 20 deg/s, P 800), so the stuck check allows for it
+        self.max_error = float(p('max_error_deg', 5.0).value) + SERVO_LAG_S * self.max_speed
         self.axes = {}
         for name in ('yaw', 'pitch'):
             self.axes[name] = Axis(
@@ -155,7 +158,8 @@ class NeckNode(Node):
             f' (range {range_deg:g} deg, {self.max_speed:g} deg/s). '
             'Yaw reference: the head after 1 s still, looking forward. Pitch: ' +
             (f'absolute, head horizontal = camera at {self.pitch_level:g} deg.'
-             if self.pitch_level is not None else 'relative to the reference.'))
+             if self.pitch_level is not None else 'relative to the reference.') +
+            f' Stops if a servo is more than {self.max_error:.0f} deg from its goal for 0.5 s.')
 
         self.head = None          # (yaw, pitch, monotonic time)
         self.settle = Settle()

@@ -82,7 +82,9 @@ class Head:
 def start_node(live, *extra):
     return subprocess.Popen(
         ['ros2', 'run', 'television_teleop', 'television_neck', '--ros-args',
-         '--params-file', CONFIG, '-p', f'port:={PORT}', '-p', f'live:={str(live).lower()}'] +
+         '--params-file', CONFIG, '-p', f'port:={PORT}', '-p', f'live:={str(live).lower()}',
+         # The test's own range, speed and rate, whatever neck.yaml's defaults are
+         '-p', 'range_deg:=3.0', '-p', 'max_speed_deg_s:=4.0', '-p', 'rate_hz:=10.0'] +
         [a for e in extra for a in ('-p', e)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
 

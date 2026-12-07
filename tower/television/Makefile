@@ -62,7 +62,7 @@ help:
 	@echo "  make stream-fake    Test pattern instead of the ZED (no camera, no GPU)"
 	@echo "  make head-echo      Head pose in degrees and Hz while a headset is connected"
 	@echo "  make neck-read      Read the camera mount's servos (read only, nothing moves)"
-	@echo "  make neck [LIVE=1] [RANGE=3] [SPEED=4] [RATE=10] [P_GAIN=800]  The mount follows the head (dry run unless LIVE=1)"
+	@echo "  make neck [LIVE=1] [RANGE=40] [SPEED=60] [RATE=20] [P_GAIN=800]  The mount follows the head (dry run unless LIVE=1)"
 	@echo "  make neck-off       Turn the mount's torque off (if 'make neck' could not)"
 	@echo "  make stop           Stop the container"
 	@echo ""
@@ -210,8 +210,8 @@ neck-off:
 
 # The mount follows the head. Dry run unless LIVE=1. RANGE: deg from neutral.
 # P_GAIN, I_GAIN: the servos' position gains for this run (RAM only).
-# SPEED: deg/s (default 4, at most 60). RATE: Hz (default 10; above it needs
-# 'make usb-latency').
+# SPEED: deg/s (default 60, the most). RATE: Hz (default 20, needs
+# 'make usb-latency'; 30 does not fit the bus yet).
 LIVE ?= 0
 RANGE ?=
 P_GAIN ?=
