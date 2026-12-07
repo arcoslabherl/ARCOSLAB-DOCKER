@@ -113,6 +113,20 @@ the command in one step (a reflex). It is not a brake: use
 (up to ~19°, the driver keeps the old velocity): area clear, hand on the
 white button.
 
+### `make robot-gripper CMD=move WIDTH=0.06` / `CMD=grasp` / `CMD=stop`
+
+One command to the Franka Hand through the driver, for the gripper tests
+with the GELLO disabled. Needs `make robot-enable` first: the driver
+ignores gripper commands while disabled (it answers `Failure`). It refuses
+while the GELLO is enabled, which commands the gripper too. `move`
+goes to `WIDTH` (m, 0..0.08) and fails if the fingers meet something;
+`grasp` closes on whatever is between the fingers with `FORCE` (N,
+default 20) and any final width counts, the same call the GELLO sends.
+`SPEED` is 0.05 m/s by default. It asks for `yes`, then prints the width
+before and after and whether the driver still publishes afterwards: the
+driver doesn't catch a failed gripper command, so a `Failure` may take it
+down with the arm enabled. If it prints `DRIVER DOWN?`, white button.
+
 ## Why these versions
 
 - **libfranka 0.8.0:** the lab's Panda runs System Version 4.0.4, and

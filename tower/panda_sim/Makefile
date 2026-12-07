@@ -94,7 +94,7 @@ define apply_patch
 	fi
 endef
 
-.PHONY: help help-all setup update test test-fake-robot .pull .build .build-real run fix-owner debug .colcon_build sim sim-teleop test-all-joints test-gripper test-panda gello gello-fake gello-enable gello-disable gello-offsets test-gello test-sim test-unit fake-driver-build test-driver test-reflex test-robot-mode test-nudge test-joint-mask real-driver-build rt-check robot-echo robot-comm-test real-driver robot-enable robot-disable robot-nudge latency-record latency-replay latency-analyze stop
+.PHONY: help help-all setup update test test-fake-robot .pull .build .build-real run fix-owner debug .colcon_build sim sim-teleop test-all-joints test-gripper test-panda gello gello-fake gello-enable gello-disable gello-offsets test-gello test-sim test-unit fake-driver-build test-driver test-reflex test-robot-mode test-nudge test-joint-mask test-gripper-tool real-driver-build rt-check robot-echo robot-comm-test real-driver robot-enable robot-disable robot-nudge robot-gripper latency-record latency-replay latency-analyze stop
 
 # The everyday commands, by situation. Everything else: 'make help-all'.
 help:
@@ -116,6 +116,7 @@ help:
 	@echo "  make robot-enable   The driver holds the arm's pose"
 	@echo "  make robot-nudge VIA=driver JOINT=7 DEG=2  The same, through the driver"
 	@echo "  make gello ROBOT=real GRIPPER=off JOINTS=7 RANGE=5, then gello-enable / gello-disable"
+	@echo "  make robot-gripper CMD=move WIDTH=0.06  One gripper command (GELLO disabled); CMD=grasp, CMD=stop"
 	@echo "  make robot-disable  Only with the GELLO disabled and the arm still"
 	@echo ""
 	@echo "Setup and tests:"
@@ -161,6 +162,7 @@ help-all:
 	@echo "  make test-reflex [PATCHED=1]  Test a reflex during GELLO teleop (fake robot)"
 	@echo "  make test-joint-mask [PATCHED=1]  Test the GELLO joint mask, JOINTS=7 (fake robot)"
 	@echo "  make test-robot-mode [PATCHED=1]  Test robot-enable/robot-disable (fake robot)"
+	@echo "  make test-gripper-tool [PATCHED=1]  Test robot-gripper (fake robot, 30 mm object)"
 	@echo "  make test-nudge [PATCHED=1]  Test robot-nudge, both ways (fake robot)"
 	@echo "  make real-driver-build  Build the real driver (plain and patched), rt_check and nudge (REAL=1 container)"
 	@echo "  make rt-check       Check libfranka's real-time requirements (REAL=1 container)"
@@ -170,6 +172,7 @@ help-all:
 	@echo "  make real-driver [PATCHED=1]  Run the real driver on the real Panda"
 	@echo "  make robot-enable   Enable the driver (it holds the arm's pose)"
 	@echo "  make robot-disable  Disable the driver (refused while GELLO controls or the arm moves)"
+	@echo "  make robot-gripper CMD=move WIDTH=0.06 | CMD=grasp [FORCE=20] | CMD=stop [SPEED=0.05]  One gripper command"
 	@echo "  make stop           Stop Docker container"
 
 # No "Entering directory" lines from the shortcuts' sub-makes
@@ -200,7 +203,7 @@ test:
 # (known bugs, tools/fake_franka/README.md); PATCHED=1 should pass them all.
 test-fake-robot:
 	$(MAKE) fake-driver-build
-	@failed=; for t in test-driver test-reflex test-robot-mode test-nudge test-joint-mask; do \
+	@failed=; for t in test-driver test-reflex test-robot-mode test-nudge test-joint-mask test-gripper-tool; do \
 		$(MAKE) $$t || failed="$$failed $$t"; \
 	done; \
 	if [ -n "$$failed" ]; then echo "test-fake-robot: FAILED:$$failed"; exit 1; fi; \
@@ -359,6 +362,9 @@ test-reflex:
 test-robot-mode:
 	docker exec -it $(CONTAINER_NAME) bash $(FAKE_FRANKA)/test_robot_mode.sh $(if $(PATCHED),--patched)
 
+test-gripper-tool:
+	docker exec -it $(CONTAINER_NAME) bash $(FAKE_FRANKA)/test_gripper_tool.sh $(if $(PATCHED),--patched)
+
 test-joint-mask:
 	docker exec -it $(CONTAINER_NAME) bash $(FAKE_FRANKA)/test_joint_mask.sh $(if $(PATCHED),--patched)
 
@@ -392,6 +398,12 @@ robot-enable:
 
 robot-disable:
 	$(call exec_session,$(REAL_ROBOT)/robot_mode.sh disable --ns $(ROBOT_NS))
+
+# One command to the Franka Hand, for the gripper tests with the GELLO disabled.
+# It prints the width before/after and whether the driver survived the call.
+robot-gripper:
+	@test -n "$(CMD)" || { echo 'Usage: make robot-gripper CMD=move WIDTH=0.06 | CMD=grasp [FORCE=20] | CMD=stop  [SPEED=0.05]'; exit 1; }
+	$(call exec_session,$(REAL_ROBOT)/robot_gripper.sh $(CMD) $(if $(WIDTH),--width $(WIDTH)) $(if $(SPEED),--speed $(SPEED)) $(if $(FORCE),--force $(FORCE)) --ns $(ROBOT_NS))
 
 # One joint a few degrees from where it is, and back. VIA=driver: through the
 # running, enabled driver (posref); otherwise libfranka alone (driver stopped).

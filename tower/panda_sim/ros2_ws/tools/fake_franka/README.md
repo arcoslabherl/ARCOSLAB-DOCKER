@@ -45,13 +45,15 @@ make test-reflex [PATCHED=1]     # a reflex during teleop, with the fake GELLO
 make test-robot-mode [PATCHED=1] # make robot-enable / robot-disable
 make test-nudge [PATCHED=1]      # make robot-nudge, libfranka alone and via the driver
 make test-joint-mask [PATCHED=1] # make gello ROBOT=real JOINTS=7 RANGE=10
-make test-fake-robot [PATCHED=1] # the build, then the five tests
+make test-gripper-tool [PATCHED=1] # make robot-gripper, with a 30 mm object
+make test-fake-robot [PATCHED=1] # the build, then the six tests
 ```
 
 With the original driver, `test-driver` is expected to fail (results
-below). With `PATCHED=1` all five pass.
+below). With `PATCHED=1` all six pass.
 
-`test-reflex`, `test-robot-mode`, `test-nudge` and `test-joint-mask` start the fake GELLO
+`test-reflex`, `test-robot-mode`, `test-nudge`, `test-joint-mask` and
+`test-gripper-tool` start the fake GELLO
 configured for the real robot (`robot:=real`, `config/panda_real.yaml`). Its
 swing (`fake_amplitude`) is 0.01 rad, inside the real 2 degree enable
 tolerance; 0.3 rad in `test-joint-mask`, past the 10 degree range.
