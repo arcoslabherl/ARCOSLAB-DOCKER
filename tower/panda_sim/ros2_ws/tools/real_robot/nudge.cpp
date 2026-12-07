@@ -28,9 +28,18 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <unistd.h>
 #include <iostream>
 #include <string>
 #include <vector>
+
+
+// Colors on a terminal only (plain when a test captures the output)
+const bool kTty = isatty(STDOUT_FILENO);
+const char* const kGreen = kTty ? "\033[32;1m" : "";
+const char* const kRed = kTty ? "\033[31;1m" : "";
+const char* const kYellow = kTty ? "\033[33m" : "";
+const char* const kReset = kTty ? "\033[0m" : "";
 
 namespace {
 
@@ -156,12 +165,12 @@ int main(int argc, char** argv) {
   }
 
   if (joint < 1 || joint > 7) {
-    std::cout << "NOT DONE: the joint must be 1 to 7.\n";
+    std::cout << kRed << "NOT DONE: the joint must be 1 to 7." << kReset << "\n";
     return 1;
   }
   if (degrees == 0.0 || std::abs(degrees) > kMaxDegrees) {
-    std::cout << "NOT DONE: the angle must be between -" << kMaxDegrees << " and "
-              << kMaxDegrees << " degrees, not 0.\n";
+    std::cout << kRed << "NOT DONE: the angle must be between -" << kMaxDegrees << " and "
+              << kMaxDegrees << " degrees, not 0." << kReset << "\n";
     return 1;
   }
   const int j = joint - 1;
@@ -174,16 +183,17 @@ int main(int argc, char** argv) {
 
     const double target = start.q[j] + delta;
     if (target < kLow[j] + kMargin || target > kHigh[j] - kMargin) {
-      std::printf("NOT DONE: J%d would end at %.1f deg, past its limit minus %.1f deg "
-                  "(%.1f to %.1f).\n",
-                  joint, deg(target), deg(kMargin), deg(kLow[j] + kMargin),
-                  deg(kHigh[j] - kMargin));
+      std::printf("%sNOT DONE: J%d would end at %.1f deg, past its limit minus %.1f deg "
+                  "(%.1f to %.1f).%s\n",
+                  kRed, joint, deg(target), deg(kMargin), deg(kLow[j] + kMargin),
+                  deg(kHigh[j] - kMargin), kReset);
       return 1;
     }
     double speed = 0.0;
     for (double v : start.dq) speed = std::max(speed, std::abs(v));
     if (speed > kStill) {
-      std::printf("NOT DONE: the arm moves (%.3f rad/s). Wait until it's still.\n", speed);
+      std::printf("%sNOT DONE: the arm moves (%.3f rad/s). Wait until it's still.%s\n", kRed,
+                  speed, kReset);
       return 1;
     }
 
@@ -201,7 +211,7 @@ int main(int argc, char** argv) {
       std::cout << "Type 'yes' to start: " << std::flush;
       std::string answer;
       if (!std::getline(std::cin, answer) || answer != "yes") {
-        std::cout << "NOT DONE: cancelled.\n";
+        std::cout << kRed << "NOT DONE: cancelled." << kReset << "\n";
         return 1;
       }
     }
@@ -282,15 +292,20 @@ int main(int argc, char** argv) {
       std::snprintf(text, sizeof(text), " J%d %.2f", i + 1, deg(drift[i]));
       others += text;
     }
-    std::printf("Other joints, largest measured move (deg):%s.\n", others.c_str());
     double back = 0.0;
     for (int i = 0; i < 7; i++) back = std::max(back, std::abs(last_q[i] - base[i]));
-    std::printf("Done. Back at the start within %.2f deg (largest joint).\n", deg(back));
-    std::printf("Largest gap between the measured and commanded position: %.2f deg.\n",
-                deg(max_follow));
+    std::printf("%sDone. Back at the start within %.2f deg (largest joint).%s\n", kGreen,
+                deg(back), kReset);
+    std::printf("  other joints, largest measured move  %s (deg)\n", others.c_str() + 1);
+    std::printf("  measured vs commanded, largest gap   %.2f deg\n", deg(max_follow));
     if (samples > 0) {
-      std::printf("control_command_success_rate: average %.4f, minimum %.4f. Lost packets: %llu.\n",
-                  sum_rate / samples, min_rate, static_cast<unsigned long long>(lost));
+      // Below ~0.9 the connection is too poor (lost control packets)
+      const bool low = min_rate < 0.9;
+      std::printf("  %ssuccess rate                         average %.4f, minimum %.4f, "
+                  "lost packets %llu%s%s\n",
+                  low ? kYellow : "", sum_rate / samples, min_rate,
+                  static_cast<unsigned long long>(lost), low ? " (LOW)" : "",
+                  low ? kReset : "");
     }
     return 0;
   } catch (const franka::Exception& ex) {
@@ -299,7 +314,7 @@ int main(int argc, char** argv) {
                   2.0 * kMoveTime + kHoldTime + kSettleTime);
       write_log(log, joint, degrees, stiff, no_limit);
     }
-    std::cout << "libfranka error: " << ex.what() << "\n"
+    std::cout << kRed << "libfranka error: " << ex.what() << kReset << "\n"
               << "The robot stopped (reflex or no connection). Check the arm and the "
                  "area. The next run clears the error first, as the driver does.\n";
     if (no_limit) {

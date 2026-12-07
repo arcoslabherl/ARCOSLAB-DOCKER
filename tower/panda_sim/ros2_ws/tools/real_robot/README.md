@@ -68,8 +68,8 @@ pose and asks for `yes`. At the end it prints:
 - how close the arm came back (`Done`), and how far the other joints
   moved;
 - the largest gap between the commanded and the measured position;
-- the communication quality: `control_command_success_rate` and lost
-  packets (below ~0.9 is too low).
+- the communication quality: the `success rate` and lost packets (a
+  minimum below 0.9 is too low: the line turns yellow, `LOW`).
 
 Each run saves a CSV in `ros2_ws/tools/data/nudge_*.csv`. It never goes
 past the joint limits minus 0.1 rad, nor more than 10°. Options:
@@ -80,9 +80,9 @@ past the joint limits minus 0.1 rad, nor more than 10°. Options:
   driver's.
 - `VIA=driver`: the same move through the driver, as the GELLO commands
   it (`posref`). Needs `make real-driver` and `make robot-enable`, with
-  the GELLO disabled. It ends with a verdict: `Verdict: clean.`, an
-  overshoot in degrees, or `OSCILLATION` (stop with the white button).
-  CSV: `nudge_driver_*.csv`.
+  the GELLO disabled. It ends with a summary and a verdict: `Verdict:
+  clean.` (green), an overshoot in degrees (yellow), or `OSCILLATION`
+  (red: stop with the white button). CSV: `nudge_driver_*.csv`.
 
 ### `make robot-comm-test`
 

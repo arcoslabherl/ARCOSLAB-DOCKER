@@ -181,26 +181,41 @@ def overshoot(log, phase):
     return max([0.0] + [(q_d - goal) * sign for goal, q_d in rows])
 
 
+GREEN = "\033[32m"
+RED = "\033[31m"
+YELLOW = "\033[33m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
+
+
+def say(text, color=""):
+    """Print, in color on a terminal (plain when captured by a test)."""
+    if color and sys.stdout.isatty():
+        text = color + text + RESET
+    print(text)
+
+
 def report(node, joint, degrees):
     write_log(node, joint, degrees)
     lag = max((abs(q_d - q) for _, _, _, q_d, q, _ in node.log), default=0.0)
     past = math.degrees(max(overshoot(node.log, "out"), overshoot(node.log, "back")))
     out, back = turns(phase_values(node.log, "out")), turns(phase_values(node.log, "back"))
-    print(f"Direction changes of the command: out {out}, back {back}. "
-          f"Past the goal: {past:.3f} deg. "
-          f"Largest gap measured vs commanded: {math.degrees(lag):.2f} deg.")
+    print("Summary:")
+    print(f"  direction changes of the command     out {out}, back {back}")
+    print(f"  past the goal                        {past:.3f} deg")
+    print(f"  measured vs commanded, largest gap   {math.degrees(lag):.2f} deg")
     if max(out, back) >= OSCILLATION_TURNS:
-        print("Verdict: OSCILLATION. Stop (white button if it still moves) and "
-              "look at the CSV before any other motion.")
+        say("Verdict: OSCILLATION. Stop (white button if it still moves) and "
+            "look at the CSV before any other motion.", RED + BOLD)
     elif past > OVERSHOOT_WARN:
-        print(f"Verdict: no oscillation, but the command went {past:.2f} deg past "
-              "the goal. Look at the CSV before the next motion.")
+        say(f"Verdict: no oscillation, but the command went {past:.2f} deg past "
+            "the goal. Look at the CSV before the next motion.", YELLOW + BOLD)
     else:
-        print("Verdict: clean.")
+        say("Verdict: clean.", GREEN + BOLD)
 
 
 def refuse(message):
-    print(f"NOT DONE: {message}")
+    say(f"NOT DONE: {message}", RED + BOLD)
     return 1
 
 
@@ -274,7 +289,8 @@ def main():
         node.phase = "settle"
         node.spin_for(SETTLE)
         back = max(abs(a - b) for a, b in zip(node.measured(), start))
-        print(f"Done. Back at the start within {math.degrees(back):.2f} deg (largest joint).")
+        say(f"Done. Back at the start within {math.degrees(back):.2f} deg (largest joint).",
+            GREEN + BOLD)
         return 0
     finally:
         if node.log:
