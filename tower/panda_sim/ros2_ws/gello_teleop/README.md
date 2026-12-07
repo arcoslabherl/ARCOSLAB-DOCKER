@@ -26,6 +26,7 @@ flowchart LR
 | `gripper.py` | Trigger to gripper `move` / `grasp` commands. |
 | `status_line.py` | The status (`Move the GELLO: ...`, `READY to enable`, `ENABLED`) as a block redrawn in place on the terminal, one line per joint. Without a terminal it is logged, only when it changes. |
 | `find_port.py` | Finds the GELLO's USB port (`make gello` uses it). |
+| `gello_enable.py` | `make gello-enable` / `gello-disable`: calls `/gello/enable` and says in plain words whether the Panda now follows the GELLO, or why not. |
 | `gello_get_offset.py` | Measures a new GELLO's offsets (`make gello-offsets`). |
 
 `conversion.py`, `safety.py`, `gripper.py` and `status_line.py` have no

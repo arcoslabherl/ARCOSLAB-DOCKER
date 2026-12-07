@@ -300,12 +300,12 @@ gello-fake:
 	$(call exec_session,/ros2_ws/scripts/start_gello.sh fake /dev/null $(ROBOT) $(GRIPPER) $(JOINTS) $(RANGE))
 
 gello-enable:
-	docker exec -it $(CONTAINER_NAME) bash -c \
-		"$(ROS_SOURCE) && ros2 service call /gello/enable std_srvs/srv/SetBool '{data: true}'"
+	@docker exec -it $(CONTAINER_NAME) bash -c \
+		"$(ROS_SOURCE) && python3 -m gello_teleop.gello_enable on" || true
 
 gello-disable:
-	docker exec -it $(CONTAINER_NAME) bash -c \
-		"$(ROS_SOURCE) && ros2 service call /gello/enable std_srvs/srv/SetBool '{data: false}'"
+	@docker exec -it $(CONTAINER_NAME) bash -c \
+		"$(ROS_SOURCE) && python3 -m gello_teleop.gello_enable off" || true
 
 gello-offsets:
 	@if [ -z "$(GELLO_SIGNS)" ]; then \
