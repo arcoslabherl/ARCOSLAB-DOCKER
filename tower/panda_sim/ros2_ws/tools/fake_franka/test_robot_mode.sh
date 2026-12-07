@@ -63,7 +63,7 @@ echo "1. Enable, not confirmed"
 check "cancelled" "$(echo no | $MODE enable)" "NOT DONE: cancelled"
 
 echo "2. Enable"
-check "driver enabled" "$($MODE enable --yes)" "Driver: Success, enabled=\[True"
+check "driver enabled" "$($MODE enable --yes)" "ROBOT ENABLED"
 
 echo "3. Disable while the GELLO controls the arm"
 for _ in $(seq 15); do
@@ -88,7 +88,7 @@ MOVER=""
 
 echo "5. Disable with the arm still"
 sleep 8
-check "driver disabled" "$($MODE disable)" "Driver: Success, enabled=\[False"
+check "driver disabled" "$($MODE disable)" "ROBOT DISABLED"
 
 VIOLATIONS=$(grep -acE "VIOLATION|STALL" "$OUT/driver.out")
 check "no limit violations in the driver" "$VIOLATIONS" "^0$"

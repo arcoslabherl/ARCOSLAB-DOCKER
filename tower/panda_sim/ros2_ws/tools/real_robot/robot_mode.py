@@ -26,10 +26,35 @@ from rclpy.node import Node
 from std_msgs.msg import Bool
 
 ENABLE_VALUES = 8          # 7 joints + gripper, as the driver reads them
+NAMES = [f"J{i}" for i in range(1, 8)] + ["gripper"]
 STILL = 0.002              # rad, largest change for the arm to count as still
 WATCH = 0.5                # s, how long the arm is watched
 GELLO_WATCH = 0.5          # s (the calibrator publishes /gello/enabled at 20 Hz)
 CALL_TIMEOUT = 10.0        # s
+STATUS_WAIT = 0.5          # s, for the driver's status after the call
+
+GREEN = "\033[32m"
+RED = "\033[31m"
+YELLOW = "\033[33m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
+
+
+def say(text, color=""):
+    """Print, in color on a terminal (plain when captured by a test)."""
+    if color and sys.stdout.isatty():
+        text = color + text + RESET
+    print(text)
+
+
+def which(flags):
+    """The joints (and gripper) whose flag is set: 'all', 'none' or a list."""
+    flags = list(flags)
+    if flags and all(flags):
+        return "all"
+    if not any(flags):
+        return "none"
+    return ", ".join(name for name, flag in zip(NAMES, flags) if flag)
 
 
 class RobotMode(Node):
@@ -80,7 +105,7 @@ class RobotMode(Node):
 
 
 def refuse(message):
-    print(f"NOT DONE: {message}")
+    say(f"NOT DONE: {message}", RED + BOLD)
     return 1
 
 
@@ -133,15 +158,34 @@ def main():
         if response is None:
             return refuse(f"no answer from {args.ns}/control in "
                           f"{CALL_TIMEOUT:.0f} s.")
-        print(f"Driver: {response.result}, enabled={list(response.enabled)}")
+        enable = args.action == "enable"
+        expected = [enable] * ENABLE_VALUES
+        if response.result != "Success" or list(response.enabled) != expected:
+            say(f"NOT {args.action.upper()}D: the driver answered "
+                f"'{response.result}', enabled on {which(response.enabled)}.",
+                RED + BOLD)
+            return 1
 
+        if enable:
+            say("ROBOT ENABLED: the driver holds the arm where it is.",
+                GREEN + BOLD)
+        else:
+            say("ROBOT DISABLED: the driver no longer commands the arm.", BOLD)
+
+        # The driver's status a moment later: only what's unexpected
         node.status = None
-        node.spin_for(0.5)
-        if node.status is not None:
-            print(f"Status: enabled={list(node.status.enabled)}, "
-                  f"emergency stop={list(node.status.emergencystop)}")
-        if args.action == "enable":
-            print("Next: match the GELLO's pose, then 'make gello-enable'.")
+        node.spin_for(STATUS_WAIT)
+        if node.status is None:
+            say(f"No status from the driver in {STATUS_WAIT} s.", YELLOW)
+        else:
+            if any(node.status.emergencystop):
+                say(f"Emergency stop on {which(node.status.emergencystop)}: "
+                    "release it before going on.", RED + BOLD)
+            if list(node.status.enabled) != expected:
+                say(f"Status {STATUS_WAIT} s later: enabled on "
+                    f"{which(node.status.enabled)}.", YELLOW)
+        if enable:
+            say("Next: match the GELLO's pose, then make gello-enable.")
         return 0
     finally:
         node.destroy_node()
