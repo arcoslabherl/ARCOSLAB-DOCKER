@@ -27,6 +27,7 @@ from std_srvs.srv import SetBool
 
 NS = "/asimilar"
 RANGE = math.radians(10.0)
+DEADBAND = 0.0044         # rad, gello_panda.yaml: targets stay this far behind
 HOLD_TOLERANCE = 1e-5     # rad: held joints get the enable pose, unchanged
 MAX_ARM_MOTION = 0.005    # rad, measured motion allowed on the held joints
 WATCH = 12.0              # s, more than one GELLO swing (0.1 Hz)
@@ -143,7 +144,8 @@ def main():
         j7 = max(abs(ref[6] - hold[6]) for ref in node.posrefs)
         check(j7 <= RANGE + 1e-6,
               f"J7 within 10 deg of the pose at enable ({math.degrees(j7):.2f} deg)")
-        check(j7 >= RANGE - 1e-3,
+        # The deadband keeps the sent target one band behind the clipped one
+        check(j7 >= RANGE - DEADBAND - 1e-3,
               f"J7 reached the range limit (the GELLO goes 17 deg): {math.degrees(j7):.2f} deg")
 
         print("3. The arm")
