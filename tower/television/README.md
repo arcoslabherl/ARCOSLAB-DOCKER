@@ -54,9 +54,11 @@ this folder; `make help` lists them.
      to start it again, `nmcli con down television` to go back to the
      normal Wi-Fi. If the headset "connects" but never gets an address,
      the firewall is dropping its DHCP: `sudo ufw allow in on wlan0`.
-   - **Same local network** (2.4 GHz in the lab): use the machine's IP.
+   - **Same local network** (2.4 GHz in the lab): use the machine's IP,
+     and `make stream LOW=1` (below).
    - **Tailscale** (machine and headset in the same tailnet): any network,
      but a relay (`tailscale ping <headset>` says `via DERP`) adds delay.
+     `make stream LOW=1` too.
 
 4. HTTPS certificate (WebXR pages only open over HTTPS). One of:
 
@@ -91,16 +93,32 @@ this folder; `make help` lists them.
 
 ## Each session
 
-1. ZED directly in a USB 3 port, mount's U2D2 in, then `make run` (the
-   container takes the devices present at that moment: if you plug the
-   ZED in later, `make stop && make run`).
-2. Hotspot on (`nmcli con up television`), headset on it.
-3. `make stream`. The log must say `camera 60 fps`. On the headset, Safari:
-   `https://10.42.0.1:8012` (or the machine's address), "Enter VR".
-   Bookmark it. "This connection is not private" = the CA isn't trusted
-   yet (step 4 above).
-4. Camera that follows the head: next section.
-5. `make stop` at the end. `nmcli con down television` for the normal Wi-Fi.
+Before either guide: ZED directly in a USB 3 port, mount's U2D2 in, then
+`make run` (the container takes the devices present at that moment: if
+you plug the ZED in later, `make stop && make run`). `make stop` at the end.
+
+### A. Hotspot 5 GHz (best delay)
+
+1. `nmcli con up television`. Headset: Wi-Fi `television`.
+2. `make stream`. The log must say `camera 60 fps`.
+3. Headset, Safari: `https://10.42.0.1:8012`, "Enter VR". Bookmark it.
+4. Second terminal: `make neck LIVE=1` (next section).
+5. At the end: `nmcli con down television` (back to the normal Wi-Fi).
+
+### B. Lab Wi-Fi 2.4 GHz (no hotspot, more delay)
+
+1. Machine and headset on the lab's Wi-Fi (`nmcli con down television`
+   if the hotspot is on). Close the desktop's Wi-Fi menu: while it is
+   open the machine scans for networks and the video freezes.
+2. The machine's IP: `ip -4 addr show wlan0`. If it isn't in the
+   certificate, `make cert` (same CA: nothing new on the headset).
+3. `make stream LOW=1` (JPEG 60: ~40 Mbit/s instead of ~60, the same
+   60 pairs/s; if the log still says `SLOW NETWORK`, add `RES=VGA ROWS=1`).
+4. Headset, Safari: `https://<that IP>:8012`, "Enter VR".
+5. Second terminal: `make neck LIVE=1`.
+
+"This connection is not private" on the headset = the CA isn't trusted
+yet (step 4 of the setup).
 
 Without the ZED or the headset: `make stream-fake` (test pattern: `L` in the
 left eye, `R` in the right one, the orange bar in front of the grid), then

@@ -59,6 +59,7 @@ help:
 	@echo "Video to the headset (README.md):"
 	@echo "  make run            Start the container (plug the ZED in first)"
 	@echo "  make stream [HZ=60] [QUALITY=80] [RES=HD720] [ROWS=2]  ZED video to the headset (defaults: config/stream.yaml)"
+	@echo "  make stream LOW=1   The same on a slow network (lab Wi-Fi 2.4 GHz, Tailscale): JPEG 60. Busier: add RES=VGA ROWS=1"
 	@echo "  make stream-fake    Test pattern instead of the ZED (no camera, no GPU)"
 	@echo "  make head-echo      Head pose in degrees and Hz while a headset is connected"
 	@echo "  make neck-read      Read the camera mount's servos (read only, nothing moves)"
@@ -187,6 +188,13 @@ usb-latency:
 
 # For a run: HZ pairs/s to the headset, JPEG QUALITY, RES (HD720, VGA...),
 # ROWS (send every n-th row). Empty: config/stream.yaml.
+# LOW=1: a slow network (the lab's 2.4 GHz Wi-Fi, Tailscale): JPEG 60,
+# ~40 Mbit/s instead of ~60; the defaults lost 1 pair in 4 there, this lost
+# none (2026-12-07). A busier network: add RES=VGA ROWS=1 (~20 Mbit/s).
+LOW ?= 0
+ifeq ($(LOW),1)
+QUALITY ?= 60
+endif
 HZ ?=
 QUALITY ?=
 RES ?=
