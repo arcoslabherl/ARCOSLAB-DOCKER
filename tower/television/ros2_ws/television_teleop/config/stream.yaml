@@ -4,7 +4,7 @@ television_stream:
     source: zed            # zed, or fake (test pattern, no camera)
     resolution: HD720      # per eye: HD2K, HD1080, HD720, VGA
     fps: 60.0              # camera rate (ZED Mini at HD720: 15, 30 or 60)
-    stream_hz: 30.0        # pairs sent to each headset per second, at most
+    stream_hz: 60.0        # pairs sent to each headset per second, at most (60 felt better than 30 on the AVP, 2026-12-07)
     jpeg_quality: 80
     row_step: 2            # send every 2nd row: half the bandwidth (the lab's tested setting)
     port: 8012

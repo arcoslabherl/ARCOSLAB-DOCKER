@@ -3,9 +3,15 @@ set -e
 
 # ARCoS-Lab TeleVision - stereo video to the headset
 #
-# Usage: start_stream.sh [zed|fake]
+# Usage: start_stream.sh [zed|fake] [stream_hz] [jpeg_quality] [resolution] [row_step]
+# Empty values keep config/stream.yaml's.
 
 SOURCE="${1:-zed}"
+OVERRIDES=()
+[[ -n "${2:-}" ]] && OVERRIDES+=(-p "stream_hz:=${2}.0")
+[[ -n "${3:-}" ]] && OVERRIDES+=(-p "jpeg_quality:=${3}")
+[[ -n "${4:-}" ]] && OVERRIDES+=(-p "resolution:=${4}")
+[[ -n "${5:-}" ]] && OVERRIDES+=(-p "row_step:=${5}")
 
 source /opt/ros/humble/setup.bash
 source /ros2_ws/install/setup.bash
@@ -33,4 +39,4 @@ echo "Starting the stream (${SOURCE})..."
 
 ros2 run television_teleop television_stream --ros-args \
     --params-file /ros2_ws/install/television_teleop/share/television_teleop/config/stream.yaml \
-    -p source:="$SOURCE"
+    -p source:="$SOURCE" "${OVERRIDES[@]}"

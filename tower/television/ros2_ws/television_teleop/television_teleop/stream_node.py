@@ -21,6 +21,7 @@ from rclpy.node import Node
 
 from television_teleop.head import matrix_from_event, quaternion_xyzw, yup_to_zup
 from television_teleop.sources import open_source
+from television_teleop.timing import TimingStats
 
 
 class Stats:
@@ -56,7 +57,9 @@ class StreamNode(Node):
         self.frame_id = self.declare_parameter('frame_id', 'television_world').value
 
         self.stats = Stats()
-        self.frame = None        # latest (left, right, sequence number)
+        self.age_stats = TimingStats()     # s from grab to handing the pair to Vuer
+        self.encode_stats = TimingStats()  # s to JPEG-encode and queue a pair
+        self.frame = None        # latest (left, right, sequence number, grab time)
         self.head = None         # latest (matrix, monotonic time)
         self.head_published = None
         self.sessions = 0
@@ -93,7 +96,8 @@ class StreamNode(Node):
             left, right = pair
             if self.row_step > 1:
                 left, right = left[::self.row_step], right[::self.row_step]
-            self.frame = (np.ascontiguousarray(left), np.ascontiguousarray(right), seq)
+            self.frame = (np.ascontiguousarray(left), np.ascontiguousarray(right), seq,
+                          time.monotonic())
             self.stats.add('camera')
 
     # Vuer (own event loop, in this thread)
@@ -110,9 +114,11 @@ class StreamNode(Node):
                 'only a browser on this machine (localhost) will work.')
             https = False
         kwargs = dict(cert=self.cert, key=self.key) if https else {}
-        # static_root: Vuer serves it at /static; an empty folder, not the cwd
+        # static_root: Vuer serves it at /static; an empty folder, not the cwd.
+        # queue_len=1: a pair the network hasn't taken yet is replaced by the
+        # next one, never queued behind it (each queued pair adds a period of delay)
         app = TeleVisionVuer(host='0.0.0.0', port=self.port, queries=dict(grid=False),
-                             queue_len=3, static_root=tempfile.mkdtemp(prefix='vuer_static_'),
+                             queue_len=1, static_root=tempfile.mkdtemp(prefix='vuer_static_'),
                              **kwargs)
         self.app = app
 
@@ -148,7 +154,8 @@ class StreamNode(Node):
                 start = time.monotonic()
                 frame = self.frame
                 if frame is not None and frame[2] != last_seq:
-                    left, right, last_seq = frame
+                    left, right, last_seq, grabbed = frame
+                    self.age_stats.add(start - grabbed)
                     # Eye height in pixels before row_step: the image keeps its shape
                     aspect = left.shape[1] / (left.shape[0] * self.row_step)
                     common = dict(format='jpeg', quality=self.jpeg_quality,
@@ -159,6 +166,7 @@ class StreamNode(Node):
                         ImageBackground(left, key='left-image', layers=1, **common),
                         ImageBackground(right, key='right-image', layers=2, **common),
                     ], to='bgChildren')
+                    self.encode_stats.add(time.monotonic() - start)
                     self.stats.add('stream')
                 await asyncio.sleep(max(0.0, period - (time.monotonic() - start)))
         finally:
@@ -186,10 +194,23 @@ class StreamNode(Node):
 
     def log_stats(self):
         c = self.stats.take()
-        self.get_logger().info(
-            f"camera {c.get('camera', 0) / 5:.0f} fps, "
-            f"sent {c.get('stream', 0) / 5:.0f} fps to {self.sessions} headset(s), "
-            f"head pose {c.get('head', 0) / 5:.0f} Hz")
+        line = (f"camera {c.get('camera', 0) / 5:.0f} fps, "
+                f"sent {c.get('stream', 0) / 5:.0f} fps to {self.sessions} headset(s), "
+                f"head pose {c.get('head', 0) / 5:.0f} Hz")
+        if self.sessions:
+            # Where the delay on this side is: a pair waits for its turn (age),
+            # is encoded, then the websocket send lasts as long as the
+            # network takes it (one pair per send, never queued)
+            _, age, age_max = self.age_stats.take()
+            _, enc, enc_max = self.encode_stats.take()
+            sent, send, send_max = self.app.send_stats.take()
+            line += (f'; per pair: waited {age * 1e3:.0f} ms (max {age_max * 1e3:.0f}), '
+                     f'encoded {enc * 1e3:.0f} ms (max {enc_max * 1e3:.0f}), '
+                     f'sent {send * 1e3:.0f} ms (max {send_max * 1e3:.0f}), '
+                     f'{sent / 5:.0f} delivered/s')
+            if send > 0.5 / self.stream_hz:
+                line += '. SLOW NETWORK: sends take longer than half a period'
+        self.get_logger().info(line)
 
     def destroy_node(self):
         self.running = False
