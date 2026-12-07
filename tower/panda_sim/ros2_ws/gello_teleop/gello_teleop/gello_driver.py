@@ -36,6 +36,7 @@ NUM_JOINTS = 7
 JOINT_NAMES = [f"gello_j{i}" for i in range(1, NUM_JOINTS + 1)]
 
 RATE_LOG_INTERVAL = 10.0  # seconds
+RATE_LOG_CHANGE = 0.1  # log the rate again when it moves by this fraction
 READ_ERROR_LOG_INTERVAL = 2.0  # seconds
 
 
@@ -189,6 +190,7 @@ class GelloDriver(Node):
     def read_loop(self):
         published = 0
         rate_start = time.monotonic()
+        logged_rate = None
         last_error_log = 0.0
 
         while self.running and rclpy.ok():
@@ -221,8 +223,12 @@ class GelloDriver(Node):
             published += 1
             elapsed = time.monotonic() - rate_start
             if elapsed >= RATE_LOG_INTERVAL:
-                self.get_logger().info(
-                    f"Publishing at {published / elapsed:.1f} Hz")
+                rate = published / elapsed
+                # Only news: the first rate, then a change of 10 % or more
+                if (logged_rate is None
+                        or abs(rate - logged_rate) > RATE_LOG_CHANGE * logged_rate):
+                    self.get_logger().info(f"Publishing at {rate:.1f} Hz")
+                    logged_rate = rate
                 published = 0
                 rate_start = time.monotonic()
 

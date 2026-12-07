@@ -42,6 +42,14 @@ if [[ -n "${SESSION_ID:-}" ]]; then
     ps -o pgid= -p $$ | tr -d ' ' > "/tmp/ros2_session.${SESSION_ID}"
 fi
 
+# Short log lines: "[INFO] message", no timestamp or node name. On a
+# terminal, colors and the status block redrawn in place (status_line.py).
+export RCUTILS_CONSOLE_OUTPUT_FORMAT='[{severity}] {message}'
+if [[ -t 1 ]]; then
+    export RCUTILS_COLORIZED_OUTPUT=1
+    export GELLO_STATUS_TTY=1
+fi
+
 echo "Starting GELLO (${BACKEND} backend, ${ROBOT} Panda, gripper ${GRIPPER}, joints ${JOINTS})..."
 
 ros2 launch gello_teleop gello.launch.py \

@@ -28,6 +28,10 @@ from launch_ros.actions import Node
 CONFIG_DIR = os.path.join(
     get_package_share_directory("gello_teleop"), "config")
 
+# Each log line as the node wrote it, without launch's "[gello_driver-1]"
+# in front (start_gello.sh also shortens the nodes' own prefix)
+OUTPUT_FORMAT = "{line}"
+
 
 def nodes(context):
     backend = LaunchConfiguration("backend").perform(context)
@@ -67,6 +71,7 @@ def nodes(context):
             executable="gello_driver",
             name="gello_driver",
             output="screen",
+            output_format=OUTPUT_FORMAT,
             parameters=[config, {"backend": backend, "port": port}],
         ),
         Node(
@@ -74,6 +79,7 @@ def nodes(context):
             executable="gello_calibrator",
             name="gello_calibrator",
             output="screen",
+            output_format=OUTPUT_FORMAT,
             parameters=calibrator_params,
         ),
     ]

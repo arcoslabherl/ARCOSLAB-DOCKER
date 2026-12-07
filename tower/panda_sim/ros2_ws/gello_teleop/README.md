@@ -24,12 +24,17 @@ flowchart LR
 | `conversion.py` | Raw servo angles to joint angles (offsets, signs, whole turns). |
 | `safety.py` | Limits, pose match, jumps, timeouts. |
 | `gripper.py` | Trigger to gripper `move` / `grasp` commands. |
+| `status_line.py` | The status (`Move the GELLO: ...`, `READY to enable`, `ENABLED`) as a block redrawn in place on the terminal, one line per joint. Without a terminal it is logged, only when it changes. |
 | `find_port.py` | Finds the GELLO's USB port (`make gello` uses it). |
 | `gello_get_offset.py` | Measures a new GELLO's offsets (`make gello-offsets`). |
 
-`conversion.py`, `safety.py` and `gripper.py` have no ROS in them: the
-nodes call them, and the unit tests in `test/` cover them. Logic goes
-there; the nodes only do the ROS part.
+`conversion.py`, `safety.py`, `gripper.py` and `status_line.py` have no
+ROS in them: the nodes call them, and the unit tests in `test/` cover
+them. Logic goes there; the nodes only do the ROS part.
+
+`make gello` prints short log lines (`[INFO] message`, set in
+`scripts/start_gello.sh`) and keeps the status at the bottom, refreshed
+every `status_interval`; warnings and errors are printed above it, once.
 
 Settings are in `config/gello_panda.yaml`, commented. With
 `make gello ROBOT=real`, `config/panda_real.yaml` is loaded on top: the
@@ -83,7 +88,7 @@ Enabling (`make gello-enable`) is refused unless:
 - every joint is within `enable_tolerance` of the Panda (0.1 rad in the
   simulator, 1° on the real Panda), and the trigger within 15 mm of the
   gripper's width. While it waits, the GELLO terminal says which joint
-  to move and which way, e.g. `J2 8 deg, tilt the arm forward`.
+  to move, how far and which way, one line per joint, e.g. `J2   8.0 deg  move up`.
 
 While enabled, targets stay `joint_limit_margin` (0.1 rad) inside the
 Panda's joint limits, because the lab driver doesn't clip what it

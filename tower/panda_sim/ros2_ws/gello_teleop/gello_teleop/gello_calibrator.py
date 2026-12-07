@@ -25,6 +25,7 @@ to wherever the GELLO is by then.
 """
 
 import math
+import os
 import time
 
 import rclpy
@@ -41,20 +42,24 @@ from std_srvs.srv import SetBool
 
 from gello_teleop import safety
 from gello_teleop.gripper import GripperControl
+from gello_teleop.status_line import StatusLine
 
 
 JOINT_NAMES = [f"panda_j{i}" for i in range(7)]
 
 # How to move each GELLO joint to make its angle (grow, shrink). Checked
-# against the URDF. "From above" assumes the upper arm is roughly vertical.
+# with the URDF's forward kinematics at the home pose (upper arm vertical,
+# hand pointing down): clockwise is seen from above for J1, J3 and J7, and
+# from the elbow looking at the hand for J5. J2 forward = the hand goes
+# down; J4 opening the elbow = up; J6 = the hand swings forward or back.
 MOVE_HINTS = [
-    ("counterclockwise from above", "clockwise from above"),
-    ("tilt the arm forward", "tilt the arm backward"),
-    ("counterclockwise from above", "clockwise from above"),
-    ("open the elbow", "close the elbow"),
-    ("clockwise from the elbow", "counterclockwise from the elbow"),
-    ("swing the hand away from the elbow", "swing the hand toward the elbow"),
-    ("clockwise from the wrist", "counterclockwise from the wrist"),
+    ("counterclockwise", "clockwise"),
+    ("move down", "move up"),
+    ("counterclockwise", "clockwise"),
+    ("move up", "move down"),
+    ("clockwise", "counterclockwise"),
+    ("tilt the hand forward", "tilt the hand backward"),
+    ("clockwise", "counterclockwise"),
 ]
 
 # All tunable values (topics, Panda joint limits, tolerances, timeouts) are
@@ -162,6 +167,11 @@ class GelloCalibrator(Node):
                 Pandagripper, self.gripper_service
             )
 
+        # On a terminal (make gello) the status is a block redrawn in place;
+        # start_gello.sh sets the variable. Otherwise it is logged on change.
+        self.status = StatusLine(
+            self.get_logger(), os.environ.get("GELLO_STATUS_TTY") == "1")
+
         self.create_timer(0.05, self.check_safety)
         self.create_timer(self.status_interval, self.log_status)
 
@@ -169,6 +179,7 @@ class GelloCalibrator(Node):
             "GELLO calibrator ready. Control DISABLED. Move the GELLO to the "
             "Panda's pose, then enable."
         )
+        self.enabled_header = "ENABLED: the Panda follows the GELLO."
         if not all(self.active) or self.active_range > 0.0:
             joints = ", ".join(
                 f"J{index}" for index, follows in enumerate(self.active, 1)
@@ -176,12 +187,19 @@ class GelloCalibrator(Node):
             limit = (f"within {math.degrees(self.active_range):.0f} deg of "
                      "the pose at enable" if self.active_range > 0.0
                      else "with no range limit")
+            follow = 'follows' if sum(self.active) == 1 else 'follow'
             self.get_logger().warning(
-                f"Joint mask: only {joints} "
-                f"{'follows' if sum(self.active) == 1 else 'follow'} "
-                f"the GELLO, {limit}; "
+                f"Joint mask: only {joints} {follow} the GELLO, {limit}; "
                 "the other joints hold the pose at enable."
             )
+            self.enabled_header = (
+                f"ENABLED: {joints} {follow} the GELLO, {limit}; "
+                "the other joints hold.")
+
+    def say(self, level, text):
+        """Log a warning/error on a clean line (the status block goes away)."""
+        self.status.clear()
+        getattr(self.get_logger(), level)(text)
 
     def load_parameters(self):
         # Values come only from config/gello_panda.yaml (no defaults here,
@@ -333,12 +351,11 @@ class GelloCalibrator(Node):
         self.gello_time = time.monotonic()
 
         if jumped:
-            self.get_logger().warning("Unexpected GELLO joint jump.")
+            self.say("warning", "Unexpected GELLO joint jump.")
             if self.enabled:
                 self.disable()
-                self.get_logger().error(
-                    "GELLO disabled. Match the Panda's pose to enable again."
-                )
+                self.say("error",
+                         "GELLO disabled. Match the Panda's pose to enable again.")
             return
 
         if not self.enabled:
@@ -395,7 +412,7 @@ class GelloCalibrator(Node):
                 self.gripper_done(self.gripper_future)
             elif now - self.gripper_call_time > self.gripper_call_timeout:
                 # Never answered (gripper node gone?). Allow a new call.
-                self.get_logger().warning("Gripper command timed out.")
+                self.say("warning", "Gripper command timed out.")
                 self.gripper_future = None
             else:
                 return
@@ -406,9 +423,8 @@ class GelloCalibrator(Node):
 
         if not self.gripper_client.service_is_ready():
             if not self.gripper_warned:
-                self.get_logger().warning(
-                    f"Gripper service {self.gripper_service} unavailable."
-                )
+                self.say("warning",
+                         f"Gripper service {self.gripper_service} unavailable.")
                 self.gripper_warned = True
             return
 
@@ -440,9 +456,8 @@ class GelloCalibrator(Node):
         response = future.result()
         if response is None or response.result != "Success":
             result = "no response" if response is None else response.result
-            self.get_logger().warning(
-                f"Gripper {self.gripper_cmd_sent} failed: {result}"
-            )
+            self.say("warning",
+                     f"Gripper {self.gripper_cmd_sent} failed: {result}")
 
     def pose_differences(self):
         """Per joint, (number, GELLO's target minus the Panda), active only."""
@@ -550,25 +565,22 @@ class GelloCalibrator(Node):
         if stale:
             self.disable()
 
-            self.get_logger().warning(
-                f"Communication timeout: {'; '.join(stale)}. GELLO disabled."
-            )
+            self.say("warning",
+                     f"Communication timeout: {'; '.join(stale)}. GELLO disabled.")
 
         robot_ok, robot_problem = self.robot_check()
         if self.enabled and not robot_ok:
             self.disable()
 
-            self.get_logger().error(
-                f"Panda not ready: {robot_problem}. GELLO disabled. "
-                "Re-enable the robot, match its pose, then enable again."
-            )
+            self.say("error",
+                     f"Panda not ready: {robot_problem}. GELLO disabled. "
+                     "Re-enable the robot, match its pose, then enable again.")
 
         if self.enabled and self.other_commander():
             self.disable()
 
-            self.get_logger().error(
-                f"Another node publishes {self.posref_topic}. GELLO disabled."
-            )
+            self.say("error",
+                     f"Another node publishes {self.posref_topic}. GELLO disabled.")
 
         status = Bool()
         status.data = self.enabled
@@ -577,44 +589,27 @@ class GelloCalibrator(Node):
         self.update_gripper()
 
     def log_status(self):
-        if not self.data_fresh():
+        """Refresh the status block (or log the status when it changes)."""
+        stale = self.stale_sources()
+        if stale:
+            # Without the age, so the text doesn't change at every refresh
+            names = [source.rsplit(": ", 1)[0] for source in stale]
+            self.status.show(f"Waiting for data: {'; '.join(names)}.",
+                             color="yellow")
             return
 
         # Until the robot is enabled its pose may be meaningless (the real
         # driver reports zeros before the first enable)
         robot_ok, robot_problem = self.robot_check()
         if not robot_ok:
-            self.get_logger().info(
-                f"Panda not ready: {robot_problem}. Enable the robot first."
-            )
+            self.status.show(
+                f"Panda not ready: {robot_problem}. Enable the robot first.",
+                color="yellow")
             return
 
         if self.enabled:
-            at_limit = [
-                f"J{index}"
-                for index, (position, low, high) in enumerate(zip(
-                    self.gello_position, self.panda_lower, self.panda_upper
-                ), start=1)
-                if not low <= position <= high
-            ]
-            if at_limit:
-                self.get_logger().warning(
-                    f"At the joint limit (Panda's minus the margin): "
-                    f"{', '.join(at_limit)}"
-                )
-            if self.active_range > 0.0:
-                at_range = [
-                    f"J{index}"
-                    for index, (position, held, follows) in enumerate(zip(
-                        self.gello_position, self.hold, self.active), start=1)
-                    if follows and abs(position - held) > self.active_range
-                ]
-                if at_range:
-                    self.get_logger().warning(
-                        f"At the allowed range "
-                        f"(+-{math.degrees(self.active_range):.0f} deg "
-                        f"from the pose at enable): {', '.join(at_range)}"
-                    )
+            self.status.show(self.enabled_header, self.enabled_warnings(),
+                             color="green", item_color="yellow")
             return
 
         moves = []
@@ -623,18 +618,45 @@ class GelloCalibrator(Node):
                 # A positive difference: the GELLO's angle must shrink
                 hint = MOVE_HINTS[index - 1][1 if difference > 0 else 0]
                 moves.append(
-                    f"J{index} {abs(math.degrees(difference)):.0f} deg, "
-                    f"{hint}"
-                )
+                    f"J{index} {abs(math.degrees(difference)):5.1f} deg  {hint}")
 
         _, _, gripper_hint = self.gripper_check()
         if gripper_hint:
             moves.append(gripper_hint)
 
         if moves:
-            self.get_logger().info(f"Move the GELLO: {' | '.join(moves)}")
+            self.status.show("Control DISABLED. Move the GELLO:", moves)
         else:
-            self.get_logger().info("GELLO matches the Panda: READY to enable")
+            self.status.show("GELLO matches the Panda: READY to enable",
+                             color="green")
+
+    def enabled_warnings(self):
+        """Joints at the Panda's limit or at the joint mask's range."""
+        warnings = []
+        at_limit = [
+            f"J{index}"
+            for index, (position, low, high) in enumerate(zip(
+                self.gello_position, self.panda_lower, self.panda_upper
+            ), start=1)
+            if not low <= position <= high
+        ]
+        if at_limit:
+            warnings.append(
+                f"At the joint limit (Panda's minus the margin): "
+                f"{', '.join(at_limit)}")
+        if self.active_range > 0.0:
+            at_range = [
+                f"J{index}"
+                for index, (position, held, follows) in enumerate(zip(
+                    self.gello_position, self.hold, self.active), start=1)
+                if follows and abs(position - held) > self.active_range
+            ]
+            if at_range:
+                warnings.append(
+                    f"At the allowed range "
+                    f"(+-{math.degrees(self.active_range):.0f} deg "
+                    f"from the pose at enable): {', '.join(at_range)}")
+        return warnings
 
 
 def main():
@@ -646,6 +668,7 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        node.status.close()
         node.destroy_node()
         rclpy.try_shutdown()
 

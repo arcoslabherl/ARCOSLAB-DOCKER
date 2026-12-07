@@ -28,8 +28,8 @@ use `make gello-fake` instead of `make gello`.
     make gello
 
 Move the GELLO to the Panda's pose in RViz, trigger released. Terminal 2
-says which joints to move and which way, until it prints
-`GELLO matches the Panda: READY to enable`.
+shows which joints to move, how far and which way (one line per joint,
+updated in place), until it says `GELLO matches the Panda: READY to enable`.
 
     # Terminal 3
     make gello-enable       # the Panda follows the GELLO
