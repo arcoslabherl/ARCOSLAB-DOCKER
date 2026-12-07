@@ -95,8 +95,22 @@ class RobotGripper(Node):
         return future.result() if future.done() else None
 
 
+GREEN = "\033[32m"
+RED = "\033[31m"
+YELLOW = "\033[33m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
+
+
+def say(text, color=""):
+    """Print, in color on a terminal (plain when captured by a test)."""
+    if color and sys.stdout.isatty():
+        text = color + text + RESET
+    print(text)
+
+
 def refuse(message):
-    print(f"NOT DONE: {message}")
+    say(f"NOT DONE: {message}", RED + BOLD)
     return 1
 
 
@@ -196,10 +210,11 @@ def main():
         started = time.monotonic()
         response = node.call(request)
         if response is None:
-            print(f"Driver: no answer in {CALL_TIMEOUT:.0f} s")
+            say(f"Driver: no answer in {CALL_TIMEOUT:.0f} s", RED + BOLD)
         else:
-            print(f"Driver: {response.result} "
-                  f"({time.monotonic() - started:.1f} s)")
+            say(f"Driver: {response.result} "
+                f"({time.monotonic() - started:.1f} s)",
+                GREEN + BOLD if response.result == "Success" else RED + BOLD)
 
         after = node.fresh_width(WIDTH_WAIT)
         if after is not None:
@@ -209,11 +224,11 @@ def main():
         node.status_count = 0
         node.spin_for(ALIVE_WATCH)
         if node.status_count > 0:
-            print(f"Driver alive ({node.status_count} status messages in "
-                  f"{ALIVE_WATCH} s)")
+            say(f"Driver alive ({node.status_count} status messages in "
+                f"{ALIVE_WATCH} s)", GREEN)
         else:
-            print(f"DRIVER DOWN? no status in {ALIVE_WATCH} s: check its "
-                  "terminal. White button if the arm isn't held.")
+            say(f"DRIVER DOWN? no status in {ALIVE_WATCH} s: check its "
+                "terminal. White button if the arm isn't held.", RED + BOLD)
             return 2
         return 0 if response is not None else 1
     finally:
