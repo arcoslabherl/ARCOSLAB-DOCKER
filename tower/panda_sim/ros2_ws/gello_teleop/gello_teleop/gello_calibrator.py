@@ -502,11 +502,19 @@ class GelloCalibrator(Node):
 
     def enable_callback(self, request, response):
         if not request.data:
+            response.success = True
             if self.enabled:
                 self.disable()
+                response.message = "GELLO control disabled."
+            else:
+                response.message = "GELLO control already disabled."
+            return response
 
+        if self.enabled:
+            # Keep the pose at enable (the joint mask's anchor): a second
+            # enable must not move the allowed range to wherever the arm is
             response.success = True
-            response.message = "GELLO control disabled."
+            response.message = "GELLO control already enabled."
             return response
 
         stale = self.stale_sources()

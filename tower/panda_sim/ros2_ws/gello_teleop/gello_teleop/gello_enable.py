@@ -56,7 +56,12 @@ def main():
         node.destroy_node()
         rclpy.try_shutdown()
 
+    already = "already" in response.message
     if enable and response.success:
+        if already:
+            say("GELLO ALREADY ENABLED: the Panda keeps following the GELLO.",
+                GREEN + BOLD)
+            return 0
         say("GELLO ENABLED: the Panda follows the GELLO.", GREEN + BOLD)
         say("To stop: make gello-disable. In an emergency: the white button "
             "(keep a hand on it the whole time).")
@@ -66,7 +71,8 @@ def main():
         say("The Panda didn't move. The 'make gello' terminal shows what to fix.")
         return 1
     if response.success:
-        say("GELLO DISABLED: the Panda stops where it is.", BOLD)
+        say("GELLO ALREADY DISABLED: the Panda isn't following the GELLO."
+            if already else "GELLO DISABLED: the Panda stops where it is.", BOLD)
         return 0
     say("NOT DISABLED: " + response.message, RED + BOLD)
     return 1
