@@ -30,6 +30,13 @@ def say(text, color=""):
 
 
 def main():
+    """Call the service once and translate its answer.
+
+    Waits 3 s for the calibrator's service and 10 s for the answer. The
+    calibrator's `message` decides the wording ("already" means the state
+    didn't change). Exit 0 if the request worked, 1 if refused or
+    unanswered, 2 on bad arguments (the usage is the docstring's last line).
+    """
     if len(sys.argv) != 2 or sys.argv[1] not in ("on", "off"):
         say(__doc__.strip().splitlines()[-1])
         return 2

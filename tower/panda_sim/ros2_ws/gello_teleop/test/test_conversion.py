@@ -1,3 +1,8 @@
+"""Tests of conversion and FakeBackend with the configured GELLO's calibration.
+
+Offsets, signs, whole turns and the trigger fraction.
+"""
+
 import math
 
 import pytest
@@ -15,7 +20,7 @@ def to_joints(raw, reference):
 
 
 def raw_at(pose):
-    """The lab GELLO's raw servo angles for a pose, as FakeBackend makes them."""
+    """The ARCoS-Lab GELLO's raw servo angles for a pose, as FakeBackend makes them."""
     backend = FakeBackend(
         rate=1000.0, home=pose, amplitude=0.0, frequency=0.0,
         joint_offsets=DRIVER["joint_offsets"],
@@ -61,7 +66,7 @@ def test_turns_follow_the_last_value_after_an_error():
 
 
 def test_gripper_fraction_with_the_lab_trigger():
-    # The lab GELLO's servo angle goes down as the trigger closes
+    # On the ARCoS-Lab GELLO the servo angle goes down as the trigger closes
     open_angle = math.radians(DRIVER["gripper_open_deg"])
     closed_angle = math.radians(DRIVER["gripper_closed_deg"])
     middle = (open_angle + closed_angle) / 2.0

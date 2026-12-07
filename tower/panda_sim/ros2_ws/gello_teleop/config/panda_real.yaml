@@ -3,10 +3,11 @@
 # including the GELLO's calibration and the safety limits, comes from
 # gello_panda.yaml.
 #
-# The lab driver as 'make real-driver' starts it (and the lab's real launch):
-# namespace /asimilar, node panda_arm, joint_states remapped to
-# /asimilar/joint_states. Read from the driver's code, tested with the fake
-# libfranka ('make test-reflex'), not yet on the robot.
+# The Panda driver as 'make real-driver' starts it (and the real launch in the
+# ARCoS-Lab GitLab repositories): namespace /asimilar, node panda_arm,
+# joint_states remapped to /asimilar/joint_states. Read from the driver's code,
+# tested with the fake libfranka ('make test-reflex') and used on the robot
+# since 2026-11-23.
 
 gello_calibrator:
   ros__parameters:
@@ -22,7 +23,7 @@ gello_calibrator:
     gripper_grasp: true
     # The Hand's datasheet: 50 mm/s per finger. It isn't documented whether
     # libfranka's speed is per finger or for the width, and 0.05 is within
-    # the limit either way. Raise it at the lab if 'move' at 0.1 works.
+    # the limit either way. Raise it on the real Hand if 'move' at 0.1 works.
     gripper_speed: 0.05         # m/s
     # The Hand reported 75.2 mm after homing (2026-11-23). Asking for more
     # fails the 'move', and the driver doesn't catch a failed gripper

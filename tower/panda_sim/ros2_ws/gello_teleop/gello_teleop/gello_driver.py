@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """GELLO driver: reads the GELLO servos and publishes joint angles.
 
-Publishes:
+Publishes, in the Panda's joint convention (J1..J7, offsets and signs
+already applied):
   /gello/joint_states  sensor_msgs/JointState  (gello_j1..gello_j7, rad)
   /gello/gripper       std_msgs/Float32        (0.0 open .. 1.0 closed)
 
@@ -41,6 +42,23 @@ READ_ERROR_LOG_INTERVAL = 2.0  # seconds
 
 
 class GelloDriver(Node):
+    """ROS node around a servo backend: raw angles in, joint angles out.
+
+    Parameters (driver section of config/gello_panda.yaml; `backend` and
+    `port` come from the launch): `joint_ids` and `gripper_id` (Dynamixel
+    ids, -1 = no trigger), `joint_offsets` (rad) and `joint_signs` (+-1),
+    the unit's calibration, `reference_pose` (rad, resolves the whole
+    turns), `gripper_open_deg`/`gripper_closed_deg`, `smoothing_alpha`,
+    `baudrate` and the fake backend's `fake_*`. Only the fake backend
+    starts without `joint_offsets` (then 0) or without the trigger angles
+    (then a 42 deg travel, what gello_get_offset assumes).
+
+    Threading: the backend's blocking reads run in `read_loop`, a daemon
+    thread that also publishes; rclpy's executor has nothing to run but
+    shutdown. The publishing rate is whatever the backend delivers (the
+    Dynamixel bus's, or `fake_rate` Hz): there is no timer.
+    """
+
     def __init__(self):
         super().__init__("gello_driver")
 
@@ -163,6 +181,15 @@ class GelloDriver(Node):
         self.get_logger().info("GELLO driver ready.")
 
     def convert(self, raw):
+        """Raw servo angles (rad) to J1..J7 plus the trigger fraction.
+
+        Offsets and signs first. Then whole turns: on the first read, and
+        again after a read error, each joint is shifted by the number of
+        turns that lands closest to the last published value, or to
+        `reference_pose` when there is none (logged when non-zero). Then the
+        gripper fraction (0 open .. 1 closed) and exponential smoothing
+        against the last values.
+        """
         joints = conversion.raw_to_joints(
             raw[:NUM_JOINTS], self.offsets, self.signs)
 
@@ -188,6 +215,16 @@ class GelloDriver(Node):
         return values
 
     def read_loop(self):
+        """Thread body: read, convert and publish until the node stops.
+
+        A failed read (IOError/OSError: cable out, servos unpowered)
+        publishes nothing, so the calibrator's data timeout disables
+        control; the turns are found again on the next good read because
+        the servos may have rebooted. Read errors are logged every 2 s at
+        most, the rate after 10 s windows and only when it changed by 10 %
+        or more. Non-finite values are skipped. A publish that fails because
+        ROS shut down (Ctrl+C) ends the loop.
+        """
         published = 0
         rate_start = time.monotonic()
         logged_rate = None
@@ -197,8 +234,6 @@ class GelloDriver(Node):
             try:
                 raw = self.backend.read()
             except (IOError, OSError) as error:
-                # Stop publishing: the calibrator disables control on timeout
-                # The servos may have rebooted: find their turns again.
                 self.turns = None
                 now = time.monotonic()
                 if now - last_error_log >= READ_ERROR_LOG_INTERVAL:
@@ -233,6 +268,7 @@ class GelloDriver(Node):
                 rate_start = time.monotonic()
 
     def publish(self, values):
+        """Publish the seven joint angles and, with a trigger, its fraction."""
         joint_msg = JointState()
         joint_msg.header.stamp = self.get_clock().now().to_msg()
         joint_msg.name = JOINT_NAMES
@@ -245,6 +281,7 @@ class GelloDriver(Node):
             self.gripper_pub.publish(gripper_msg)
 
     def destroy_node(self):
+        """Stop the read thread and close the backend before the node goes."""
         self.running = False
         self.thread.join(timeout=1.0)
         self.backend.close()

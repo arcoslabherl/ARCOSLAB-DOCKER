@@ -8,7 +8,7 @@
 #      driver alive                       6. stop: Success
 #                                         7. refused while the GELLO controls
 # and no limit violations in the driver.
-#   test_gripper_tool.sh [--patched]   (--patched: the driver with our patch)
+#   test_gripper_tool.sh [--patched]   (--patched: the driver with the safety patch)
 # Run inside the container, with nothing else running on /asimilar or /gello.
 
 source /opt/ros/humble/setup.bash

@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
-"""One command to the Franka Hand through the lab driver's gripper service.
+"""One command to the Franka Hand through the Panda driver's gripper service.
 
   robot_gripper.py move --width 0.06 [--speed 0.05]
   robot_gripper.py grasp [--width 0.0] [--force 20] [--speed 0.05]
   robot_gripper.py stop
   options: [--ns /asimilar/panda_arm] [--yes]
 
-For the gripper tests with the GELLO stopped (TELEOP.md). It prints the
-width before and after (from the driver's joint_states), the driver's
-answer, and whether the driver is still alive afterwards: the driver's
-gripper callback has no try/catch, so a failed command may take it down.
+For the gripper tests with the GELLO stopped (TELEOP.md). Service
+<ns>/gripper (panda_topics_msgs_srvs/srv/Pandagripper), which blocks until
+the fingers finish. It prints the width before and after (from the driver's
+joint_states, where one finger is panda_j7 = half the width), the driver's
+answer, and whether the driver is still alive afterwards (its status keeps
+coming): the driver's gripper callback has no try/catch, so a failed command
+may take it down. Exit codes: 0 answered, 1 refused or no answer, 2 driver
+down.
 
 grasp closes on whatever is between the fingers: with width 0 and
 epsilon_outer at the full width, any final width counts as success
 (the same call the GELLO sends). move fails on contact: use it only with
-nothing between the fingers.
+nothing between the fingers. stop doesn't ask for 'yes'.
 
 The driver executes gripper commands only while enabled ('make
-robot-enable'; otherwise it answers Failure without moving), so this
+robot-enable'; otherwise it stops the gripper and answers Failure), so this
 refuses before that, and while the GELLO controls the arm (it commands the
-gripper too). Works the same on the real robot and on the fake libfranka.
+gripper too). Units: width m, speed m/s, force N. Works the same on the real
+robot and on the fake libfranka.
 """
 
 import argparse
@@ -44,6 +49,13 @@ CALL_TIMEOUT = 15.0        # s, a move over the full width takes < 2 s
 
 
 class RobotGripper(Node):
+    """Client of <ns>/gripper that watches /gello/enabled, joint_states and status.
+
+    joint_states is one level up from the driver's namespace
+    (/asimilar/joint_states, remapped by run_driver.sh). Spun by hand
+    (rclpy.spin_once loops), so callbacks only run while the tool waits.
+    """
+
     def __init__(self, ns):
         super().__init__("robot_gripper")
         self.ns = ns
@@ -78,7 +90,11 @@ class RobotGripper(Node):
             rclpy.spin_once(self, timeout_sec=0.05)
 
     def fresh_width(self, seconds):
-        """The width published after now, or None."""
+        """The first width published from now on, or None after seconds.
+
+        Only a fresh message counts: the driver reads the Hand every ~2 s
+        (its gripper timer), so the last stored width may predate the command.
+        """
         start = time.monotonic()
         self.width_time = None
         while time.monotonic() - start < seconds:
@@ -88,6 +104,7 @@ class RobotGripper(Node):
         return None
 
     def call(self, request):
+        """Calls the gripper service; the response, or None after CALL_TIMEOUT s."""
         future = self.gripper.call_async(request)
         end = time.monotonic() + CALL_TIMEOUT
         while not future.done() and time.monotonic() < end:
@@ -110,11 +127,13 @@ def say(text, color=""):
 
 
 def refuse(message):
+    """Prints 'NOT DONE: <message>' in red and returns the exit code 1."""
     say(f"NOT DONE: {message}", RED + BOLD)
     return 1
 
 
 def confirm(lines, assume_yes):
+    """Prints the lines and asks for 'yes' (skipped with --yes); EOF is no."""
     for line in lines:
         print(line)
     if assume_yes:
@@ -126,6 +145,11 @@ def confirm(lines, assume_yes):
 
 
 def build_request(args):
+    """The service request for the arguments, ranges checked.
+
+    grasp: width 0 unless given, epsilon_inner EPSILON_INNER, epsilon_outer
+    MAX_WIDTH. Raises ValueError with the reason to print.
+    """
     request = Pandagripper.Request()
     request.cmd = args.action
     request.speed = float(args.speed)
@@ -158,6 +182,8 @@ def describe(request):
 
 
 def main():
+    """Checks, confirms, calls, prints the width after and whether the driver
+    survived. Returns the exit code."""
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["move", "grasp", "stop"])
     parser.add_argument("--width", type=float, help="m (move: required; grasp: 0)")
@@ -220,7 +246,9 @@ def main():
         if after is not None:
             print(f"Width after: {after * 1000:.1f} mm")
 
-        # The key question of the first gripper tests
+        # The point of the first gripper tests: did the driver survive the
+        # call? Its status comes at 300 Hz, so none in ALIVE_WATCH s means it
+        # is gone (and the arm, if enabled, no longer commanded)
         node.status_count = 0
         node.spin_for(ALIVE_WATCH)
         if node.status_count > 0:

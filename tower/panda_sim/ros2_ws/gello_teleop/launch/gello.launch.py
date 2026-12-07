@@ -34,6 +34,15 @@ OUTPUT_FORMAT = "{line}"
 
 
 def nodes(context):
+    """Build the two nodes once the arguments are known (OpaqueFunction).
+
+    The calibrator's parameter sources, in order, later ones overriding
+    earlier ones: the config file, config/panda_real.yaml with robot:=real,
+    `gripper_service: ""` with gripper:=off, and the joint mask
+    (`active_joints`, `active_range` in rad) with joints:=<list>. The driver
+    gets the config file plus `backend` and `port`. Bad values of robot,
+    gripper, joints or range stop the launch with the accepted ones.
+    """
     backend = LaunchConfiguration("backend").perform(context)
     port = LaunchConfiguration("port").perform(context)
     robot = LaunchConfiguration("robot").perform(context)
@@ -47,7 +56,6 @@ def nodes(context):
     if gripper not in ("on", "off"):
         raise RuntimeError(f"gripper:={gripper}: use gripper:=on or gripper:=off")
 
-    # Later files override earlier ones
     calibrator_params = [config]
     if robot == "real":
         calibrator_params.append(os.path.join(CONFIG_DIR, "panda_real.yaml"))

@@ -1,18 +1,31 @@
 #!/usr/bin/env python3
-"""Enables or disables the lab driver (its 'control' service).
+"""Enables or disables the Panda driver's control (its 'control' service).
 
   robot_mode.py enable|disable [--ns /asimilar/panda_arm] [--yes]
 
-The driver reads 8 enable values (7 joints and the gripper) without checking
-how many came, so this always sends 8, with mode 0.
+Service <ns>/control (impedance_control_msgs/srv/Modes). The driver reads 8
+enable values (7 joints and the gripper) without checking how many came, so
+this always sends 8, with mode 0 (the only mode it accepts). The driver
+answers once its control loop applied the change, which can take up to ~1 s
+when libfranka's control() has to start.
 
-disable refuses while the GELLO controls the arm or while the arm moves. With
-the lab's original driver a disable freezes the command in one cycle (a
-reflex on the real robot), and the next enable starts with the stale velocity:
-the arm then moves by itself, up to 0.32 rad at 0.8 rad/s. Both found with the
-fake libfranka.
+enable asks for 'yes': the driver starts libfranka's control loop with the
+robot's commanded pose (q_d) as the goal, so no motion is expected, but a
+person confirms. After the call it watches <ns>/status for STATUS_WAIT s and
+prints only what is unexpected (an emergency stop, enabled flags that don't
+match the request).
 
-Works the same on the real robot and on the fake libfranka.
+disable refuses while the GELLO controls the arm (/gello/enabled seen true
+in GELLO_WATCH s) or while the arm moves (<ns>/state watched for WATCH s).
+With the unpatched driver a disable freezes the command at q_d in one cycle,
+a velocity discontinuity the real robot treats as a reflex if the arm was
+moving, and the next enable starts ruckig with the stale velocity: the arm
+then moves by itself, up to 0.32 rad at 0.8 rad/s. Both found with the fake
+libfranka. So disable is not a stop button: 'make gello-disable' or the
+white button are.
+
+Works the same on the real robot and on the fake libfranka. The simulator's
+control service only echoes the request (it is always enabled).
 """
 
 import argparse
@@ -58,6 +71,12 @@ def which(flags):
 
 
 class RobotMode(Node):
+    """Client of <ns>/control that also watches /gello/enabled, state and status.
+
+    Spun by hand (spin_for and call: rclpy.spin_once loops), so callbacks
+    only run while the tool waits.
+    """
+
     def __init__(self, ns):
         super().__init__("robot_mode")
         self.ns = ns
@@ -81,8 +100,13 @@ class RobotMode(Node):
             rclpy.spin_once(self, timeout_sec=0.05)
 
     def arm_motion(self):
-        """Largest change of the measured or commanded position while
-        watching, or None without enough state messages."""
+        """Largest change (rad) of any joint over WATCH s, or None without
+        enough state messages.
+
+        Both the measured and the commanded (q_d) positions count: a ruckig
+        move still in progress shows in the commanded one first, a sag or a
+        push only in the measured one.
+        """
         self.states = []
         self.spin_for(WATCH)
         if len(self.states) < 2:
@@ -94,6 +118,10 @@ class RobotMode(Node):
         return motion
 
     def call(self, enable):
+        """Calls control with ENABLE_VALUES copies of enable and mode 0.
+
+        Returns the response, or None after CALL_TIMEOUT s.
+        """
         request = Modes.Request()
         request.enable = [enable] * ENABLE_VALUES
         request.mode = 0
@@ -105,11 +133,13 @@ class RobotMode(Node):
 
 
 def refuse(message):
+    """Prints 'NOT DONE: <message>' in red and returns the exit code 1."""
     say(f"NOT DONE: {message}", RED + BOLD)
     return 1
 
 
 def confirm(lines, assume_yes):
+    """Prints the lines and asks for 'yes' (skipped with --yes); EOF is no."""
     for line in lines:
         print(line)
     if assume_yes:
@@ -121,6 +151,8 @@ def confirm(lines, assume_yes):
 
 
 def main():
+    """Checks, confirms (enable only), calls, verifies the answer and the
+    status. Returns the exit code: 0 done, 1 refused, failed or no answer."""
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["enable", "disable"])
     parser.add_argument("--ns", default="/asimilar/panda_arm")

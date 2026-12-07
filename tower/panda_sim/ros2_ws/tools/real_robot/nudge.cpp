@@ -1,23 +1,33 @@
-// Moves one joint of the Panda a few degrees from where it is, and back, with
-// libfranka alone (no driver, no ROS). The first, smallest motion test.
-//
-//   nudge <robot ip> <joint 1-7> <degrees> [--stiff] [--no-limit] [--yes]
-//
-// Same robot settings as the lab driver (collision thresholds, joint
-// impedance, joint position control with libfranka's rate limiter), so it
-// shows how the arm behaves under the driver. --stiff: the joint impedance of
-// libfranka's examples instead (3000..2000, the driver's is 500..200).
-// --no-limit: libfranka's rate limiter off, so a command that jumps stops the
-// robot at once (reflex) instead of being smoothed; a generator out of step
-// with the robot then can't oscillate as on 2026-11-17. Out in 3 s, 1 s still, back in
-// 3 s, 0.5 s still before finishing. Each way
-// is a minimum-jerk curve (zero velocity and acceleration at both ends). At
-// most 10 degrees, and only inside the joint limits minus 0.1 rad.
-//
-// At the end it prints the communication quality, as libfranka's
-// communication_test does: control_command_success_rate and lost packets.
-// Every cycle of the moving joint goes to a CSV, also when libfranka fails
-// ($NUDGE_LOG_DIR, default /ros2_ws/tools/data).
+/// @file nudge.cpp
+/// Moves one joint of the Panda a few degrees from where it is, and back, with
+/// libfranka alone (no driver, no ROS). The first, smallest motion test of the
+/// real robot; driver_nudge.py repeats it through the Panda driver.
+///
+///   nudge <robot ip> <joint 1-7> <degrees> [--stiff] [--no-limit] [--yes]
+///
+/// Same robot settings as the Panda driver (automaticErrorRecovery, collision
+/// thresholds, joint impedance, joint position control under kJointImpedance
+/// with libfranka's rate limiter and the 1000 Hz cutoff), so it shows how the
+/// arm behaves under the driver. --stiff: the joint impedance of libfranka's
+/// examples instead (3000..2000, the driver's is 500..200). --no-limit:
+/// libfranka's rate limiter off, so a command that jumps stops the robot at
+/// once (reflex) instead of being smoothed; a generator out of step with the
+/// robot then can't oscillate as on 2026-11-17, which is why each joint's first
+/// run uses it. The driver always runs with the limiter on.
+///
+/// Out in kMoveTime s, kHoldTime s still, back in kMoveTime s, kSettleTime s
+/// still before finishing. Each way is a minimum-jerk curve (zero velocity and
+/// acceleration at both ends; peak speed 1.875 * delta / kMoveTime). At most
+/// kMaxDegrees degrees, and only inside the joint limits minus kMargin rad. It
+/// refuses ("NOT DONE: ...", exit 1) on a bad argument, a goal past a limit, or
+/// an arm already moving faster than kStill rad/s; usage errors exit 2.
+///
+/// At the end it prints the communication quality, as libfranka's
+/// communication_test does: control_command_success_rate (libfranka's measure
+/// of the control commands the robot received in time; a minimum below 0.9 is
+/// marked LOW) and lost packets (robot cycles without a callback, from the
+/// period libfranka reports). Every cycle of the moving joint goes to a CSV,
+/// also when libfranka fails ($NUDGE_LOG_DIR, default /ros2_ws/tools/data).
 #include <franka/exception.h>
 #include <franka/robot.h>
 
@@ -56,14 +66,16 @@ constexpr std::array<double, 7> kHigh{{2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 
 
 double deg(double rad) { return rad * 180.0 / M_PI; }
 
-// Minimum-jerk position from 0 to 1, s in [0, 1]
+/// Minimum-jerk position from 0 to 1 for s in [0, 1] (clamped outside).
 double min_jerk(double s) {
   s = std::clamp(s, 0.0, 1.0);
   return s * s * s * (10.0 - 15.0 * s + 6.0 * s * s);
 }
 
-// The lab driver's setDefaultBehavior() (ros2_panda_driver_topics.cpp): its
-// second setCollisionBehavior() replaces the first one.
+/// The Panda driver's setDefaultBehavior() (ros2_panda_driver_topics.cpp), values
+/// copied. The driver calls setCollisionBehavior() twice and the second call
+/// replaces the first, so only that one is here. stiff: the joint impedance of
+/// libfranka's examples instead of the driver's.
 void driver_behavior(franka::Robot& robot, bool stiff) {
   if (stiff) {
     robot.setJointImpedance({{3000, 3000, 3000, 2500, 2500, 2000, 2000}});  // libfranka examples
@@ -88,13 +100,19 @@ std::string pose_deg(const std::array<double, 7>& q) {
   return text;
 }
 
-// One control cycle of the moving joint, for the CSV
+/// One control cycle, for the CSV: the moving joint in detail, every joint's
+/// q and q_d to see the ones that shouldn't move.
 struct Sample {
   double t, cmd, q_d, dq_d, ddq_d, q, dq, rate;
   uint64_t period_ms;
-  std::array<double, 7> q_all, q_d_all;  // every joint, to see the ones that shouldn't move
+  std::array<double, 7> q_all, q_d_all;
 };
 
+/// Writes every logged cycle to a CSV and prints its path. Columns: t (s, the
+/// robot's time), period_ms (ms since the previous callback: more than 1 means
+/// lost packets), cmd (sent), q_d/dq_d/ddq_d (the robot's command after its
+/// rate limiter and extrapolation), q/dq (measured), success_rate, then
+/// q1..q7 and q_d1..q_d7. Angles in rad. A failed write is printed, not fatal.
 void write_log(const std::vector<Sample>& log, int joint, double degrees, bool stiff,
                bool no_limit) {
   const char* env = std::getenv("NUDGE_LOG_DIR");
@@ -139,6 +157,10 @@ int usage() {
 
 }  // namespace
 
+/// Parses the arguments, checks the goal and the stillness from one readOnce(),
+/// asks for 'yes', then runs robot.control() with the curve below and prints
+/// the result. A franka::Exception (reflex, lost connection) lands in the
+/// catch: the CSV is still written, the error printed in red, exit 1.
 int main(int argc, char** argv) {
   if (argc < 4 || argc > 7) return usage();
   const std::string ip = argv[1];
@@ -230,6 +252,10 @@ int main(int argc, char** argv) {
     uint64_t samples = 0, lost = 0;
     std::array<double, 7> last_q{};
 
+    // The control callback: libfranka calls it once per robot cycle (1 kHz)
+    // from its own real-time thread and sends the returned JointPositions.
+    // Returning MotionFinished ends robot.control(); a throw means the robot
+    // stopped and lands in the catch below.
     robot.control(
         [&](const franka::RobotState& state, franka::Duration period) -> franka::JointPositions {
           if (!started) {

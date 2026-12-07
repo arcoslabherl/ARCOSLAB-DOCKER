@@ -23,7 +23,14 @@ TICKS_TO_RAD = math.pi / 2048.0
 
 
 class DynamixelBackend:
-    """Reads present positions from a chain of Dynamixel servos."""
+    """Reads present positions from a chain of Dynamixel X-series servos.
+
+    Protocol 2.0 over one serial port, one GroupSyncRead of Present
+    Position for all ids per `read`. On open, torque is disabled on every
+    servo: the GELLO is moved by hand. A servo that doesn't answer that
+    write fails the constructor with its id, so unpowered servos show up
+    at start, not later.
+    """
 
     def __init__(self, port, baudrate, servo_ids):
         # Imported here so the fake backend works without the SDK.
@@ -67,6 +74,15 @@ class DynamixelBackend:
                 )
 
     def read(self):
+        """One sync read: each servo's raw angle in rad, in `servo_ids` order.
+
+        Present Position is a signed 32-bit tick count, 4096 ticks per turn,
+        not wrapped here: the driver resolves whole turns itself.
+
+        Raises:
+            IOError: the bus didn't answer or a servo's data is missing;
+                the driver keeps retrying.
+        """
         result = self._sync_read.txRxPacket()
 
         if result != self._comm_success:
@@ -99,9 +115,10 @@ class DynamixelBackend:
 class FakeBackend:
     """Generates smooth raw servo angles without hardware.
 
-    Joints oscillate around `home` (robot joint angles) and the gripper
+    Joints oscillate around `home` (robot joint angles, rad) and the gripper
     opens and closes. Values are converted back to raw servo angles using
     the configured offsets and signs, so the driver's conversion is tested.
+    `gripper_open` None means no trigger servo.
     """
 
     def __init__(self, rate, home, amplitude, frequency,
@@ -117,7 +134,13 @@ class FakeBackend:
         self._next = self._start
 
     def read(self):
-        # Keep a steady rate, like a serial read would
+        """The next sample, paced at `rate` Hz like a serial read would be.
+
+        Joint i is `home[i] + amplitude * sin(2 pi frequency t + 0.7 i)`,
+        turned back into a raw angle with its offset and sign; the trigger
+        sweeps open -> closed -> open once per period. If the caller falls
+        behind, the schedule restarts from now instead of catching up.
+        """
         self._next += self._period
         delay = self._next - time.monotonic()
         if delay > 0:

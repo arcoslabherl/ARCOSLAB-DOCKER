@@ -1,3 +1,5 @@
+"""Tests of GripperControl: trigger to move/grasp commands and the enable check."""
+
 import pytest
 
 from config import CALIBRATOR

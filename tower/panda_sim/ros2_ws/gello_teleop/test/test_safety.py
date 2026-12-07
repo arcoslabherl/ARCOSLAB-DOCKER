@@ -1,3 +1,9 @@
+"""Tests of safety: the pure checks behind the calibrator.
+
+Joint limits and margin, pose match, joint mask, deadband, jumps, data and
+robot status timeouts.
+"""
+
 import math
 
 import pytest

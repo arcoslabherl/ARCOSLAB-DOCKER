@@ -176,8 +176,12 @@ summary to stderr:
 ```
 
 What to look for: violations 0, stalls 0, limiter changed 0. `missed`
-is the host's own jitter (a laptop without an RT kernel loses a few
-cycles), not the driver's fault.
+counts the cycles the loop didn't serve: the host's own jitter (a laptop
+without an RT kernel loses a few) plus the packets dropped on purpose
+with `FAKE_FRANKA_LOSE_EVERY`; neither is the driver's fault. The
+`control_command_success_rate` field of the state is never updated by
+the fake, so the success rate that `robot-nudge` prints is always 1.0
+here and means nothing.
 
 ## Settings
 

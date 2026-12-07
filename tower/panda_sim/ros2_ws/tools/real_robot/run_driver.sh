@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runs the real driver on the real Panda (172.16.0.2, hardcoded in the
-# driver), named as in the lab's real launch: namespace /asimilar, node
-# panda_arm, joint_states remapped to /asimilar/joint_states, cycle_freq 300.
+# driver), named as in the launch used on the real robot: namespace /asimilar,
+# node panda_arm, joint_states remapped to /asimilar/joint_states, cycle_freq
+# 300 (state, status and joint_states at 300 Hz).
 # Only the driver: no platform, RViz or robot_state_publisher.
-#   run_driver.sh [--patched]   (--patched: the driver with our patch applied)
+#   run_driver.sh [--patched]   (--patched: the driver built with
+#                                patches/panda_driver_safety.patch)
 # Run inside the real image's container.
 set -e
 

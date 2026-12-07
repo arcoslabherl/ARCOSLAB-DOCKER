@@ -10,6 +10,29 @@
            overshoot, for the commanded position (ruckig's output) and the
            arm's position.
 
+ROS names (``--ns`` is the robot namespace: ``/sim_asimilar_01``, the
+simulator, by default; ``/asimilar`` for the real driver or the fake):
+  /gello/target_joint_states  sensor_msgs/JointState, the targets the GELLO
+                              calibrator publishes while enabled, at the
+                              GELLO's rate (~30 Hz with real servos); the
+                              header stamp is the publish time (wall clock)
+  <ns>/panda_arm/state        impedance_control_msgs/State: position = the
+                              arm, cmdedposition = ruckig's output (the
+                              robot's q_d); 1 kHz from the simulator,
+                              300 Hz from the real driver
+  <ns>/panda_arm/posref       impedance_control_msgs/PosRef, what replay
+                              publishes; the calibrator disables itself
+                              when it sees another posref publisher
+
+Analysis (details in each function): everything is resampled on a 1 ms
+grid. Delay: for every motion segment of the target (one direction, above
+0.05 rad/s, at least 0.15 s and 0.03 rad), the shift between 0 and 1.5 s
+that best overlays the signal on the target; segments peaking above
+1 rad/s are "fast"; the tables show the median. Lag: the largest
+|target - signal| at any time. Overshoot: how far the signal goes past the
+target's extreme at each reversal or pause; events over 0.005 rad are
+counted.
+
 Files are CSV, one row per message:
   kind,t,q0..q6,c0..c6
   kind  "target" (GELLO target, or the posref a replay published) or
@@ -56,8 +79,12 @@ OVERSHOOT_REPORT = 0.005   # rad, overshoots above this are counted
 # ---------------------------------------------------------------------------
 
 def resolve(name, existing=False):
-    """A bare name means <tools>/data/<name>.csv. To read one, the
-    committed <tools>/recordings/<name>.csv is used if data/ lacks it."""
+    """Turns a name into a CSV path.
+
+    A bare name means <tools>/data/<name>.csv; a name with a directory is
+    used as is. With `existing`, the committed <tools>/recordings/<name>.csv
+    is returned when data/ lacks the file.
+    """
     if not name.endswith(".csv"):
         name += ".csv"
     if os.sep in name:
@@ -70,6 +97,7 @@ def resolve(name, existing=False):
 
 
 def write_rows(path, rows):
+    """Writes (kind, t, position, commanded or None) rows as the CSV above."""
     directory = os.path.dirname(path)
     if not os.path.isdir(directory):
         os.makedirs(directory)
@@ -87,6 +115,7 @@ def write_rows(path, rows):
 
 
 def read_rows(path):
+    """Reads a CSV back into targets [(t, q)] and states [(t, q, c)]."""
     targets, states = [], []
     with open(path, newline="") as handle:
         reader = csv.reader(handle)
@@ -107,6 +136,13 @@ def read_rows(path):
 # ---------------------------------------------------------------------------
 
 def make_node(name, namespace, record_targets):
+    """Creates the recording node and returns (rclpy, node).
+
+    The node appends (kind, t, position, commanded) rows to `node.rows`
+    under `node.lock`, with t in wall-clock seconds since `node.t0`
+    (targets use their own stamp, state rows the receive time). rclpy is
+    imported here so that `analyze` works without ROS.
+    """
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import QoSProfile
@@ -162,6 +198,7 @@ def make_node(name, namespace, record_targets):
 
 
 def spin_in_background(rclpy, node):
+    """Spins the node on a daemon thread; returns the executor to shut down."""
     from rclpy.executors import SingleThreadedExecutor
 
     executor = SingleThreadedExecutor()
@@ -179,6 +216,7 @@ def spin_in_background(rclpy, node):
 
 
 def report_rates(rows, duration):
+    """Prints the message count and rate of the targets and the states."""
     for kind in ("target", "state"):
         n = sum(1 for row in rows if row[0] == kind)
         rate = n / duration if duration > 0 else 0.0
@@ -186,6 +224,15 @@ def report_rates(rows, duration):
 
 
 def cmd_record(args):
+    """`record`: saves a live session's targets and states.
+
+    Waits up to 10 s for the state, drops the burst queued while starting,
+    records for --duration s (prints the target count every 5 s, Ctrl+C
+    stops early) and writes the CSV with times relative to the start.
+
+    Returns:
+        0, or 1 when the state never arrived or no target was recorded.
+    """
     path = resolve(args.name)
     rclpy, node = make_node("latency_recorder", args.ns, record_targets=True)
     executor = spin_in_background(rclpy, node)
@@ -237,6 +284,18 @@ def cmd_record(args):
 
 
 def cmd_replay(args):
+    """`replay`: sends a recording's targets to posref and records the response.
+
+    Waits for the state, warns if other nodes publish posref, then holds the
+    first target until the arm is within 0.01 rad of it and the commanded
+    position within 1e-3 rad for 0.5 s (60 s limit). Publishes every target
+    at its original time from this thread, records --tail s more, prints
+    how late the publishes were (median, 99 %, worst) and saves the CSV
+    with times relative to the first replayed target.
+
+    Returns:
+        0, or 1 on a missing state, an unreachable first pose or Ctrl+C.
+    """
     source = resolve(args.recording, existing=True)
     path = resolve(args.name)
     targets, _ = read_rows(source)
@@ -344,6 +403,7 @@ def cmd_replay(args):
 # ---------------------------------------------------------------------------
 
 def moving_average(np, x, width):
+    """Moving average over `width` samples, padded with the edge values."""
     if width <= 1:
         return x
     kernel = np.ones(width) / width
@@ -359,8 +419,16 @@ def runs(np, mask):
 
 
 def motion_segments(np, target, velocity):
-    """Moves in one direction: (start, end, peak |velocity|). A reversal
-    starts a new segment."""
+    """Finds the target's moves in one direction.
+
+    A segment is a run of |velocity| > MOVE_VELOCITY in one direction; two
+    runs of the same direction closer than MOVE_MERGE_GAP with no opposite
+    motion in between are merged. Segments shorter than MOVE_MIN_DURATION
+    or spanning less than MOVE_MIN_RANGE are dropped.
+
+    Returns:
+        (start, end, peak |velocity|) tuples in grid indices, sorted.
+    """
     merge = int(MOVE_MERGE_GAP / GRID_STEP)
     segments = []
     for sign in (1, -1):
@@ -386,7 +454,15 @@ def motion_segments(np, target, velocity):
 
 
 def best_delay(np, target, signal, a, b):
-    """Shift that best overlays signal (later) on target, over [a, b)."""
+    """Delay of the signal behind the target over the segment [a, b).
+
+    Tries shifts from 0 to MAX_DELAY in DELAY_STEP steps and keeps the one
+    with the smallest mean squared error between the shifted signal and
+    the target.
+
+    Returns:
+        The delay in seconds, or None when the signal ends too early.
+    """
     reference = target[a:b]
     step = max(1, int(DELAY_STEP / GRID_STEP))
     best, best_error = None, math.inf
@@ -400,7 +476,11 @@ def best_delay(np, target, signal, a, b):
 
 
 def turning_points(target, hysteresis):
-    """Reversals of the target: (index, direction it moved in before)."""
+    """Reversals of the target: (index of the extreme, direction before it).
+
+    A reversal counts once the target has come back `hysteresis` rad from
+    its extreme, so reading noise doesn't produce one.
+    """
     events = []
     high = low = 0
     direction = 0
@@ -442,8 +522,18 @@ def crossed(np, past):
 
 
 def overshoots(np, target, signal, segments):
-    """How far signal goes past the target where the target reverses or
-    pauses. Returns a list of overshoots (rad, >= 0), one per event."""
+    """How far the signal goes past the target where the target reverses or pauses.
+
+    Reversals: from each turning point (TURN_HYSTERESIS) to the next, how
+    far the signal passes the target's extreme in the old direction. Pauses:
+    after a motion segment, when the target stays within TURN_HYSTERESIS/2
+    for at least PAUSE_MIN_DURATION, how far the signal passes the furthest
+    the target has reached, over at most PAUSE_MAX_WINDOW. Both only count
+    once the signal was behind the target at least once (see crossed()).
+
+    Returns:
+        One overshoot per event, rad, >= 0.
+    """
     result = []
 
     # Reversals: from the turn to the next turn
@@ -477,6 +567,22 @@ def overshoots(np, target, signal, segments):
 
 
 def analyze_file(np, path):
+    """Prints the per-joint table of one CSV and returns its summary.
+
+    Resamples targets and states on the GRID_STEP grid (targets linearly for
+    the delay, zero-order held for the lag), smooths the target's velocity
+    over VELOCITY_SMOOTHING, and for the commanded ("cmd") and the arm
+    ("arm") positions reports per joint: median delay of the slow and the
+    fast segments with the count, largest lag, worst overshoot and how many
+    events exceeded OVERSHOOT_REPORT. Warns when more than 1 % of the state
+    messages arrived less than 0.2 ms apart (the recorder fell behind and
+    their receive times are off).
+
+    Returns:
+        {"cmd": ..., "arm": ...} with (slow delays, fast delays, max lag,
+        worst overshoot, counted events, total events), or None when the
+        file has fewer than two targets or states.
+    """
     targets, states = read_rows(path)
     if len(targets) < 2 or len(states) < 2:
         print(f"{path}: not enough data (a recording with targets only "
@@ -552,12 +658,14 @@ def analyze_file(np, path):
 
 
 def fmt_delay(np, delays):
+    """Median delay in ms with the sample count, or "-" without samples."""
     if not delays:
         return "-"
     return f"{np.median(delays) * 1000:4.0f} ms (n={len(delays)})"
 
 
 def cmd_analyze(args):
+    """`analyze`: one table per file and, with several files, a comparison."""
     import numpy as np
 
     summaries = []
@@ -587,6 +695,7 @@ def cmd_analyze(args):
 
 
 def main():
+    """Parses the command line and runs the subcommand; returns its status."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ns", default="/sim_asimilar_01",
                         help="robot namespace (default /sim_asimilar_01)")

@@ -2,9 +2,10 @@
 """GELLO calibrator: turns GELLO joint angles into Panda commands.
 
 Absolute mapping: each joint's target is the GELLO's angle, clipped to the
-Panda's joint limits minus a margin. Control only starts when the GELLO matches the Panda's
-pose, so the robot doesn't jump. While disabled, it logs how to move each
-joint that doesn't match yet, to guide the operator.
+Panda's joint limits minus a margin. Control only starts when the GELLO
+matches the Panda's pose, so the robot doesn't jump. While disabled, the
+status shows how to move each joint that doesn't match yet, to guide the
+operator.
 
 While enabled, the gripper follows the GELLO's trigger (0 open, 1 closed) as a
 width command. The gripper service blocks until the move ends and queues
@@ -62,11 +63,23 @@ MOVE_HINTS = [
     ("clockwise", "counterclockwise"),
 ]
 
-# All tunable values (topics, Panda joint limits, tolerances, timeouts) are
-# ROS parameters, set in config/gello_panda.yaml.
-
-
 class GelloCalibrator(Node):
+    """ROS node: GELLO joint angles in, Panda `posref` and gripper calls out.
+
+    Subscribes to the GELLO (`gello_topic`, `gripper_topic`) and to the
+    Panda driver (`panda_state_topic`, `panda_status_topic`,
+    `gripper_state_topic`), serves `/gello/enable` and publishes
+    `posref_topic`, `target_topic` and `/gello/enabled`; every queue has
+    depth 10. All tunable values (topics, Panda joint limits, tolerances,
+    timeouts) are ROS parameters from config/gello_panda.yaml, read in
+    `load_parameters`.
+
+    Single-threaded: rclpy's default executor runs the callbacks and the
+    two timers one at a time, so the state (`enabled`, `hold`, the last
+    data times) needs no locks. Timers: `check_safety` every 0.05 s
+    (20 Hz) and `log_status` every `status_interval` seconds.
+    """
+
     def __init__(self):
         super().__init__("gello_calibrator")
 
@@ -202,8 +215,19 @@ class GelloCalibrator(Node):
         getattr(self.get_logger(), level)(text)
 
     def load_parameters(self):
-        # Values come only from config/gello_panda.yaml (no defaults here,
-        # so there's a single place to change them).
+        """Declare, read and validate every parameter.
+
+        No defaults here: values come only from config/gello_panda.yaml
+        (plus panda_real.yaml on top with robot:=real), so there is a
+        single place to change them. Afterwards `panda_lower`/`panda_upper`
+        are the Panda's limits already moved inward by `joint_limit_margin`
+        (rad) and `active` is the joint mask as one boolean per joint.
+
+        Raises:
+            ValueError: a parameter is missing, has the wrong length or an
+                impossible value (non-positive timeout or tolerance, inverted
+                limits, grasp thresholds out of order).
+        """
         STRING = Parameter.Type.STRING
         DOUBLE = Parameter.Type.DOUBLE
         DOUBLES = Parameter.Type.DOUBLE_ARRAY
@@ -315,6 +339,15 @@ class GelloCalibrator(Node):
             )
 
     def panda_callback(self, msg):
+        """Store the Panda's measured and commanded pose (driver State).
+
+        `position` (rad, J1..J7) is what the enable check compares the GELLO
+        with. `cmdedposition`, the driver's last commanded pose, is what
+        `disable` re-sends to stop the arm and what the joint mask anchors
+        on; without seven finite commanded values the measured pose stands
+        in. A State without seven finite positions is ignored. The time of
+        the last message feeds the data timeout.
+        """
         positions = safety.valid_joints(msg.position)
         if positions is None:
             return
@@ -326,6 +359,13 @@ class GelloCalibrator(Node):
         self.panda_time = time.monotonic()
 
     def status_callback(self, msg):
+        """Record the driver's Status: enabled and emergency stop, per joint.
+
+        Only stores the verdict (`safety.robot_problem`) and its time;
+        `check_safety` acts on it within 0.05 s. The status matters because
+        after a reflex the real driver keeps publishing a frozen State, so
+        the data timeout alone would never notice.
+        """
         self.robot_problem = safety.robot_problem(
             list(msg.enabled), list(msg.emergencystop))
         self.robot_status_time = time.monotonic()
@@ -340,6 +380,19 @@ class GelloCalibrator(Node):
             self.status_timeout, self.panda_status_topic)
 
     def gello_callback(self, msg):
+        """React to a GELLO reading: check for a jump, then command the Panda.
+
+        A joint that moved more than `max_sample_change` (rad) since the
+        last reading is a bad read or a lost turn, not a hand movement:
+        always a warning, and control disabled if it was on.
+
+        While enabled, each reading becomes one target: clipped to the
+        Panda's limits minus the margin, masked (inactive joints hold the
+        pose at enable, active ones stay within `active_range` of it), then
+        the deadband (`safety.deadband`). The targets go to `target_topic`
+        as a JointState (for logging) and to `posref_topic` for the driver,
+        at the GELLO driver's rate. Nothing is published while disabled.
+        """
         positions = safety.valid_joints(msg.position)
         if positions is None:
             return
@@ -378,13 +431,21 @@ class GelloCalibrator(Node):
         self.publish_posref(targets)
 
     def gripper_callback(self, msg):
+        """Store the trigger (0 open .. 1 closed) in GripperControl, timed."""
         if not math.isfinite(msg.data):
             return
 
         self.gripper.set_trigger(msg.data, time.monotonic())
 
     def gripper_state_callback(self, msg):
-        # The sim shares this topic with the platform: look the joint up
+        """Read the gripper's width from the driver's JointState.
+
+        The driver reports one finger as `gripper_state_joint` (half the
+        width) next to the arm's joints, and the simulator can add a
+        platform's joints to the same topic, so the joint is looked up by
+        name and its position doubled. The width only serves the enable
+        check: the trigger must match it.
+        """
         if self.gripper_state_joint not in msg.name:
             return
 
@@ -392,7 +453,6 @@ class GelloCalibrator(Node):
         if index >= len(msg.position) or not math.isfinite(msg.position[index]):
             return
 
-        # One finger: half the width
         self.gripper.set_width(2.0 * msg.position[index], time.monotonic())
 
     def gripper_check(self):
@@ -402,6 +462,16 @@ class GelloCalibrator(Node):
         return self.gripper.enable_check(time.monotonic())
 
     def update_gripper(self):
+        """Drive the gripper one service call at a time, from the 20 Hz timer.
+
+        The call in flight comes first: a finished future goes to
+        `gripper_done`; one older than `gripper_call_timeout` (s) is given
+        up, so a driver that never answers doesn't block the trigger for
+        good. Then, only while enabled and with a trigger reading fresher
+        than `data_timeout`, GripperControl decides the next command and it
+        is sent. An unavailable service is warned about once, until it
+        comes back. No-op when `gripper_service` is "" (gripper:=off).
+        """
         if not self.gripper_service:
             return
 
@@ -411,7 +481,6 @@ class GelloCalibrator(Node):
             if self.gripper_future.done():
                 self.gripper_done(self.gripper_future)
             elif now - self.gripper_call_time > self.gripper_call_timeout:
-                # Never answered (gripper node gone?). Allow a new call.
                 self.say("warning", "Gripper command timed out.")
                 self.gripper_future = None
             else:
@@ -435,6 +504,12 @@ class GelloCalibrator(Node):
             self.send_gripper(command)
 
     def send_gripper(self, command):
+        """Call the Pandagripper service asynchronously with `command`.
+
+        Width in m, `gripper_speed` (the parameter) in m/s, force in N; the
+        epsilons come from the command (only 'grasp' sets them). The future
+        is kept so `update_gripper` sends nothing else until it answers.
+        """
         request = Pandagripper.Request()
         request.cmd = command.cmd
         request.width = float(command.width)
@@ -448,11 +523,14 @@ class GelloCalibrator(Node):
         self.gripper_call_time = time.monotonic()
 
     def gripper_done(self, future):
+        """Finish a gripper call: free the slot and warn if it failed.
+
+        A failure is not retried: on the real Panda 'move' fails when the
+        fingers hit an object, and retrying would repeat it. The next trigger
+        change sends a new command.
+        """
         self.gripper_future = None
 
-        # Not retried: on the real Panda 'move' fails when the fingers hit an
-        # object, and retrying would repeat it. The next trigger change sends
-        # a new command.
         response = future.result()
         if response is None or response.result != "Success":
             result = "no response" if response is None else response.result
@@ -472,21 +550,38 @@ class GelloCalibrator(Node):
         ]
 
     def publish_posref(self, position):
+        """Send one target pose (rad, J1..J7) to the Panda driver.
+
+        The driver doesn't clip what it receives, so callers only pass
+        targets already inside the limits (`gello_callback`) or the driver's
+        own commanded pose (`disable`).
+        """
         command = PosRef()
         command.position = [float(value) for value in position]
         self.posref_pub.publish(command)
 
     def other_commander(self):
-        # count_publishers includes this node's own publisher. Two sources
-        # on posref would fight over the robot's goal.
+        """Whether another node publishes on `posref_topic`.
+
+        `count_publishers` includes this node's own publisher, hence > 1.
+        Two sources on posref would fight over the robot's goal (RBC, in the
+        simulator's normal launch, is one), so enabling is refused and
+        control disabled while one exists.
+        """
         return self.count_publishers(self.posref_topic) > 1
 
     def disable(self):
+        """Stop commanding the Panda and leave it where it is.
+
+        Clears `enabled` and the deadband state, then re-sends the driver's
+        last commanded pose as the target: otherwise the driver keeps moving
+        towards the last posref it got, and its trajectory generator (ruckig)
+        brakes smoothly to the new one. Nothing is sent before the first
+        State. The driver itself stays enabled.
+        """
         self.enabled = False
         self.last_targets = None
 
-        # The robot keeps moving to the last goal it received, so make it
-        # stop where it is now. Its trajectory generator brakes smoothly.
         if self.panda_commanded is not None:
             self.publish_posref(self.panda_commanded)
 
@@ -498,9 +593,26 @@ class GelloCalibrator(Node):
             time.monotonic(), self.data_timeout)
 
     def data_fresh(self):
+        """Whether GELLO and Panda data are younger than `data_timeout`."""
         return not self.stale_sources()
 
     def enable_callback(self, request, response):
+        """Serve /gello/enable (std_srvs/SetBool): start or stop control.
+
+        `data: false` always succeeds: it disables (the arm brakes) or
+        reports that control already was off. `data: true` is refused, with
+        the reason in `message`, unless, in this order: GELLO and Panda
+        state are fresh (`data_timeout`), the driver reports itself enabled
+        and not in emergency stop, nobody else publishes posref, every
+        active joint is within `enable_tolerance` (rad) of the Panda, and
+        the trigger matches the gripper's width (`gripper_enable_tolerance`,
+        m). A second enable while enabled succeeds without touching `hold`:
+        the joint mask's anchor must not move to wherever the arm is now.
+
+        On success `hold` is the driver's commanded pose at this moment
+        (inactive joints keep it, active ones stay within `active_range` of
+        it), and the deadband and the gripper start over.
+        """
         if not request.data:
             response.success = True
             if self.enabled:
@@ -558,7 +670,7 @@ class GelloCalibrator(Node):
             response.message = gripper_problem
             return response
 
-        # Before enabling: the GELLO callback reads it as soon as enabled
+        # Set before `enabled`: the GELLO callback reads it as soon as enabled
         self.hold = list(self.panda_commanded)
         self.last_targets = None
         self.enabled = True
@@ -569,6 +681,16 @@ class GelloCalibrator(Node):
         return response
 
     def check_safety(self):
+        """Timer, every 0.05 s: disable control when it is no longer safe.
+
+        While enabled, disables (and says why) if GELLO or Panda state data
+        is older than `data_timeout`, if the driver reports disabled or
+        emergency stop or its status is older than `status_timeout`, or if
+        another node publishes posref. Disabling only stops the targets: the
+        driver holds its last commanded pose and stays enabled. Also
+        publishes `/gello/enabled` at this rate (the real-robot tools refuse
+        to command the arm while it is true) and runs `update_gripper`.
+        """
         stale = self.stale_sources() if self.enabled else []
         if stale:
             self.disable()
@@ -597,7 +719,14 @@ class GelloCalibrator(Node):
         self.update_gripper()
 
     def log_status(self):
-        """Refresh the status block (or log the status when it changes)."""
+        """Timer, every `status_interval` s: refresh the status block.
+
+        In order of precedence: waiting for data, Panda not ready, ENABLED
+        (with the joints at a limit or at the mask's range as items), or
+        the per-joint move hints (`MOVE_HINTS`, active joints only, plus the
+        trigger's) and READY once nothing is left to move. Without a
+        terminal the block is one log line, written only when it changes.
+        """
         stale = self.stale_sources()
         if stale:
             # Without the age, so the text doesn't change at every refresh

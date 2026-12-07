@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Publishes one posref target for a while (default 10 Hz).
+"""Publish one ``posref`` target repeatedly for a while.
 
-  python3 posref.py "<q1..q7>" <seconds> [--rate 10] [--ns /asimilar]
+Sends the same 7-joint pose (rad) to ``<ns>/panda_arm/posref`` at ``--rate``
+Hz (10 by default) for ``duration`` seconds, after 0.5 s for discovery. The
+driver smooths it with ruckig, so this moves the arm to the pose at the
+driver's own limits; only an enabled driver listens. test_robot_mode.sh uses
+it to keep J1 moving.
+
+Usage: python3 posref.py "<q1 .. q7>" <seconds> [--rate 10] [--ns /asimilar]
 """
 import argparse
 import time

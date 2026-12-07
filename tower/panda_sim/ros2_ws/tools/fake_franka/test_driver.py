@@ -1,13 +1,28 @@
 #!/usr/bin/env python3
-"""Driver behavior on the fake libfranka (test_driver.sh starts the driver).
+"""Driver behaviour on the fake libfranka.
 
-  1. First enable: does panda_arm/state keep publishing during the call?
-  2. Disable while J1 moves fast: how far and how long until it stops.
-  3. Re-enable: does the arm move by itself?
-  4. posref at ~1 kHz with a moving target, for the try_lock stall.
+Enable, disable while moving, re-enable, 1 kHz posref.
 
-Command-stream problems (violations, stalls) are reported by the fake in
-the driver's output; test_driver.sh counts them.
+test_driver.sh starts the driver (run_driver.sh, namespace /asimilar), runs
+this script and then counts the VIOLATION and STALL lines the fake printed.
+This script checks the ROS side:
+
+  1. First enable: the control call returns "Success" and panda_arm/state
+     keeps publishing, with no gap over MAX_STATE_GAP (0.1 s) from the call
+     until 0.5 s after it.
+  2. Disable while J1 moves fast (target 1.5 rad, after 1 s accelerating):
+     prints how long the call took, how much further J1 went and when it
+     stopped. Information only: the original driver freezes the command,
+     the patched one brakes.
+  3. Re-enable at rest: "Success", and no joint moves more than
+     MAX_SELF_MOTION (0.005 rad) by itself during the next 3 s.
+  4. posref at ~1 kHz for 20 s with a moving target (0.4 rad sine at 0.3 Hz
+     on every joint): information only here; a try_lock stall in the driver
+     shows up as STALL lines in the fake's output, counted by test_driver.sh.
+
+Exit status 1 when a check fails or the driver's state never arrived. Known
+to fail with the original driver (state gap at the first enable, motion
+after the re-enable, violations and stalls): see README.md.
 """
 
 import math
@@ -26,6 +41,8 @@ MAX_SELF_MOTION = 0.005  # rad, after re-enabling at rest
 
 
 class Test(Node):
+    """Subscribes to state, publishes posref and calls the control service."""
+
     def __init__(self):
         super().__init__("fake_franka_test_driver")
         self.state = None
@@ -36,6 +53,7 @@ class Test(Node):
         self.control = self.create_client(Modes, f"{NS}/panda_arm/control")
 
     def on_state(self, msg):
+        """Keeps the latest position and the largest gap between messages."""
         now = time.monotonic()
         if self.state_time is not None:
             self.max_gap = max(self.max_gap, now - self.state_time)
@@ -43,6 +61,7 @@ class Test(Node):
         self.state = list(msg.position)
 
     def spin_for(self, seconds, posref=None, rate=30.0):
+        """Spins for `seconds`, publishing `posref` at `rate` Hz if given."""
         end = time.monotonic() + seconds
         next_pub = 0.0
         while time.monotonic() < end:
@@ -52,11 +71,20 @@ class Test(Node):
             rclpy.spin_once(self, timeout_sec=0.002)
 
     def send(self, position):
+        """Publishes one posref target (7 joints, rad)."""
         msg = PosRef()
         msg.position = [float(x) for x in position]
         self.pub.publish(msg)
 
     def driver(self, enable, timeout=10.0):
+        """Enables or disables the driver through its control service.
+
+        Sends all 8 enable flags (7 joints + gripper, the driver reads 8)
+        and returns the result string ("Success", "Failure" or "Invalid").
+
+        Raises:
+            RuntimeError: the service is missing or the call times out.
+        """
         request = Modes.Request()
         request.mode = 0
         request.enable = [enable] * 8
@@ -72,6 +100,7 @@ class Test(Node):
 
 
 def main():
+    """Runs the four steps and returns the exit status."""
     rclpy.init()
     node = Test()
     failures = []

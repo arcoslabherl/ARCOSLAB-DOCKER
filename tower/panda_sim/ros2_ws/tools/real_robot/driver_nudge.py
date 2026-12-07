@@ -1,21 +1,32 @@
 #!/usr/bin/env python3
-"""Moves one joint a few degrees from where it is, and back, through the lab
-driver (posref), as the GELLO will. The step after 'nudge' (libfranka alone).
+"""Moves one joint a few degrees from where it is, and back, through the Panda
+driver (posref), the way the GELLO commands the arm. The step after 'nudge'
+(libfranka alone, nudge.cpp).
 
   driver_nudge.py <joint 1-7> <degrees> [--ns /asimilar/panda_arm] [--yes]
 
 Needs the driver running and enabled ('make real-driver', 'make
-robot-enable'), and the GELLO disabled: both publish posref. The driver's
-ruckig (0.8 rad/s, 1.0 rad/s^2, 50 rad/s^3) shapes the motion. At most 10
-degrees, and only inside the joint limits minus 0.1 rad.
+robot-enable'), and the GELLO disabled: the calibrator publishes posref too,
+and two sources would fight over the goal. The driver's ruckig (0.8 rad/s,
+1.0 rad/s^2, 50 rad/s^3) shapes the motion; this tool only publishes the goal
+pose at RATE Hz, as the calibrator does. At most MAX_DEGREES degrees, and only
+inside the joint limits minus MARGIN rad.
+
+Under --ns: posref (published), state and status (subscribed); /gello/enabled
+(subscribed). It refuses, printing 'NOT DONE: ...' with nothing moved, when
+the angle is out of range, the GELLO is enabled, the driver is missing,
+disabled or reports a reflex, the arm moves, or the goal is past a limit.
+During the move it stops publishing as soon as the GELLO enables or the
+driver reports a reflex or is disabled.
 
 Every driver state message (300 Hz) goes to a CSV, also when it stops early
 ($NUDGE_LOG_DIR, default /ros2_ws/tools/data). At the end it prints a
 verdict: "clean", or "OSCILLATION" when the commanded position changed
-direction 2 or more times in one way (stop and look at the CSV). One turn at
-the end of a way is an overshoot of the goal, reported in degrees: the
-driver's ruckig does it when a packet is lost while it brakes (~0.1 deg in the
-fake libfranka).
+direction OSCILLATION_TURNS or more times in one way (stop and look at the
+CSV). One turn at the end of a way is an overshoot of the goal, reported in
+degrees: the driver's ruckig does it when a packet is lost while it brakes
+(~0.1 deg in the fake libfranka). Works the same on the real robot and on the
+fake libfranka.
 """
 
 import argparse
@@ -51,11 +62,19 @@ HIGH = [2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973]
 
 
 class DriverNudge(Node):
+    """Commands one joint through posref and records the driver's state.
+
+    Subscribes to <ns>/state, <ns>/status and /gello/enabled from the start.
+    Spun by hand (spin_for: rclpy.spin_once loops), so callbacks only run
+    while the tool waits; nothing runs in the background.
+    """
+
     def __init__(self, ns):
         super().__init__("driver_nudge")
         self.ns = ns
         # Created only after the checks: the calibrator disables the GELLO as
-        # soon as another posref publisher appears, which would hide it here
+        # soon as it sees a second posref publisher, so an early publisher
+        # would hide an enabled GELLO from the check in main()
         self.posref = None
         self.state = None
         self.status = None
@@ -70,6 +89,12 @@ class DriverNudge(Node):
         self.create_subscription(Bool, "/gello/enabled", self.on_gello, 10)
 
     def on_state(self, msg):
+        """Keeps the last state; while a phase is set, logs the joint's row.
+
+        Row: (t since start, phase, goal, q_d, q, effort), in s and rad;
+        effort is the driver's effort field (libfranka's
+        tau_ext_hat_filtered, Nm).
+        """
         self.state = msg
         if self.phase is not None and len(msg.position) > self.joint:
             j = self.joint
@@ -82,9 +107,11 @@ class DriverNudge(Node):
         self.status = msg
 
     def on_gello(self, msg):
+        """Latches: once the GELLO was seen enabled, the tool won't command."""
         self.gello_enabled = self.gello_enabled or msg.data
 
     def spin_for(self, seconds):
+        """Runs the callbacks for seconds (the tool's only form of spinning)."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.01)
@@ -96,7 +123,12 @@ class DriverNudge(Node):
         return list(self.state.cmdedposition)[:7]
 
     def problem(self):
-        """Why the nudge must stop now, or None."""
+        """Why the nudge must stop now, or None.
+
+        Checked between posref messages: the GELLO took over, the driver
+        reports an emergency stop (a reflex), or it was disabled (it then
+        ignores posref, so publishing on would be pointless).
+        """
         if self.gello_enabled:
             return "the GELLO was enabled."
         if self.status is not None:
@@ -107,8 +139,13 @@ class DriverNudge(Node):
         return None
 
     def go(self, goal, j, seconds):
-        """Publishes goal until the arm gets there and is still. Returns the
-        largest move of the other joints, or a string with the problem."""
+        """Publishes goal at RATE Hz until joint j has been at it for HOLD s.
+
+        'At it' is within REACHED rad of the goal, measured. Returns the
+        largest move of the other joints (rad) from where they were when
+        the way started, or a string with the problem (a stop condition
+        from problem(), or the goal not reached in seconds).
+        """
         start = self.measured()
         self.goal = list(goal)
         others = 0.0
@@ -134,6 +171,11 @@ class DriverNudge(Node):
 
 
 def write_log(node, joint, degrees):
+    """Writes the logged rows to a CSV and prints its path.
+
+    Columns t,phase,goal,q_d,q,effort (s, rad, Nm). A write error is printed,
+    not raised: the verdict must still follow.
+    """
     directory = os.environ.get("NUDGE_LOG_DIR", "/ros2_ws/tools/data")
     stamp = time.strftime("%Y%m%d_%H%M%S")
     path = f"{directory}/nudge_driver_J{joint}_{int(degrees)}deg_{stamp}.csv"
@@ -149,8 +191,11 @@ def write_log(node, joint, degrees):
 
 
 def turns(values, size=TURN_SIZE):
-    """Times the values changed direction by more than size (hysteresis:
-    a turn counts once they go back size from the last extreme)."""
+    """Times the values changed direction by more than size.
+
+    Hysteresis: a turn counts once they go back size from the last extreme.
+    TURN_SIZE is a tenth of the 2026-11-17 oscillation's swing (+-0.01 rad).
+    """
     if not values:
         return 0
     count, direction, extreme = 0, 0, values[0]
@@ -173,7 +218,11 @@ def phase_values(log, phase):
 
 
 def overshoot(log, phase):
-    """Largest distance the command went past the phase's goal (rad)."""
+    """Largest distance the command went past the phase's goal (rad).
+
+    The move's direction comes from the first row (goal vs q_d), so a
+    positive value is always 'beyond the goal'.
+    """
     rows = [(goal, q_d) for _, p, goal, q_d, _, _ in log if p == phase]
     if len(rows) < 2:
         return 0.0
@@ -196,6 +245,12 @@ def say(text, color=""):
 
 
 def report(node, joint, degrees):
+    """Writes the CSV, prints the summary and the verdict (run also on failure).
+
+    Lag is the largest |q_d - q| of the joint over the whole run. OSCILLATION
+    when either way had OSCILLATION_TURNS or more turns; a warning when the
+    command went more than OVERSHOOT_WARN deg past a goal.
+    """
     write_log(node, joint, degrees)
     lag = max((abs(q_d - q) for _, _, _, q_d, q, _ in node.log), default=0.0)
     past = math.degrees(max(overshoot(node.log, "out"), overshoot(node.log, "back")))
@@ -215,11 +270,21 @@ def report(node, joint, degrees):
 
 
 def refuse(message):
+    """Prints 'NOT DONE: <message>' in red and returns the exit code 1."""
     say(f"NOT DONE: {message}", RED + BOLD)
     return 1
 
 
 def main():
+    """Checks, confirms, moves out and back, reports. Returns the exit code.
+
+    Order: wait up to 3 s for the driver's state and status, then GELLO_WATCH
+    s more for /gello/enabled; refuse on any problem; watch the arm 0.5 s
+    (still within STILL rad); plan the goal from the commanded pose; ask for
+    'yes'; create the posref publisher (0.5 s for discovery); out, back,
+    SETTLE s of logging. The report and the shutdown run in the finally, so
+    the CSV is written also when a way fails.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("joint", type=int, choices=range(1, 8), metavar="joint")
     parser.add_argument("degrees", type=float)
@@ -255,7 +320,8 @@ def main():
         if moved > STILL:
             return refuse(f"the arm moves ({moved:.4f} rad in 0.5 s). Wait until it's still.")
 
-        start = node.commanded()   # what the driver holds now
+        start = node.commanded()   # the robot's q_d: what the driver holds (the
+                                   # measured pose can sit a little off, under load)
         goal = list(start)
         goal[j] += math.radians(args.degrees)
         if not LOW[j] + MARGIN <= goal[j] <= HIGH[j] - MARGIN:

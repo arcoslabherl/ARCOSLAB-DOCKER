@@ -46,6 +46,14 @@ def render(lines, width):
 
 
 class StatusLine:
+    """The calibrator's status block: on /dev/tty when asked, else logged.
+
+    `use_tty` (GELLO_STATUS_TTY=1, set by scripts/start_gello.sh on a
+    terminal) opens /dev/tty; when it can't be opened the status is logged
+    instead. The node calls `clear` before logging anything else and
+    `close` at shutdown, so the terminal is left clean.
+    """
+
     def __init__(self, logger, use_tty):
         self.logger = logger
         self.tty = None
@@ -59,7 +67,11 @@ class StatusLine:
                 pass  # no terminal: log instead
 
     def show(self, header, items=(), color=None, item_color=None):
-        """Replace the block. Colors ("green", "yellow") only on a terminal."""
+        """Replace the block. Colors ("green", "yellow") only on a terminal.
+
+        Without one, header and items become a single line, logged only
+        when it differs from the last one logged.
+        """
         if self.tty is None:
             text = header if not items else f"{header} {' | '.join(items)}"
             if text != self.last_logged:

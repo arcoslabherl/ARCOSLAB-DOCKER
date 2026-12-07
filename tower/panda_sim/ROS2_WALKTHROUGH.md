@@ -232,6 +232,7 @@ sequenceDiagram
     U->>E: make gello-disable
     U->>M: make robot-disable (arm still), "yes"
     M->>D: control {enable: [false ×8]}
+    Note over D,F: target frozen at q_d; the loop keeps holding it
 ```
 
 1. **`make real-driver`** starts `panda_driver_topics`. It connects to
@@ -262,10 +263,12 @@ sequenceDiagram
 4. **`make gello-enable`**, the loop, and **`make gello-disable`** work
    exactly as in the simulator.
 
-5. **`make robot-disable`**, only with the arm still, ends the control
-   loop with eight `false` values. It refuses while the GELLO is
-   enabled or the arm moves: the driver stops the command in one step,
-   which the robot treats as a reflex.
+5. **`make robot-disable`**, only with the arm still, sends eight
+   `false` values. The driver stops following `posref` and freezes its
+   target at the current commanded pose; libfranka's loop keeps running
+   and holds it. It refuses while the GELLO is enabled or the arm moves:
+   freezing a moving target is a velocity step, which the robot treats
+   as a reflex.
 
 ### What changes on the real robot
 
@@ -287,8 +290,9 @@ sequenceDiagram
    circuit. The only stop that doesn't depend on software.
 2. **`make gello-disable`**: the calibrator stops publishing. The driver
    keeps the last target and the arm stays. The normal end of a session.
-3. **`make robot-disable`**: ends libfranka's control loop. Safe only
-   with the arm still.
+3. **`make robot-disable`**: freezes the driver's target where it is;
+   libfranka's loop keeps holding that pose. Safe only with the arm
+   still.
 
 When the robot stops itself (a reflex), the driver reports
 `emergencystop` in `status` and the calibrator disables within 50 ms.
@@ -557,7 +561,7 @@ response:  success: bool,  message: string
 **`/gello/enabled`**, topic `std_msgs/msg/Bool`, 20 Hz.
 Whether the calibrator is commanding the arm right now.
 
-- Published by: `gello_calibrator.py` (`log_status` timer).
+- Published by: `gello_calibrator.py` (`check_safety` timer, 20 Hz).
 - Read by: `robot_mode.py`, `robot_gripper.py`, `driver_nudge.py`:
   they refuse to act while it is true, so two programs never command
   the arm at once.
@@ -581,9 +585,12 @@ From `ros2_panda_driver_topics.cpp`, for whoever needs to touch it:
   clipping: the calibrator is the only thing keeping targets in range.
 - On a reflex `robot.control` throws; the thread sets `emergency`,
   which `timer_callback` publishes as `emergencystop`.
-- `modes_callback` with `false` returns `MotionFinished` in one step:
-  an abrupt stop, a reflex if the arm was moving. That is why
-  `make robot-disable` is not a brake.
+- `modes_callback` with `false` doesn't end the loop: from the next
+  cycle the generator takes the "first loop" branch and returns the
+  robot's `q_d` unchanged, so the target freezes in one step. With the
+  arm moving that is a velocity discontinuity, a reflex. That is why
+  `make robot-disable` is not a brake. `MotionFinished` is only
+  returned after `max_time` (15000 s).
 
 ### Watching it live
 

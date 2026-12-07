@@ -1,3 +1,5 @@
+"""Tests of status_line: the block's lines and the escape sequence that redraws it."""
+
 from gello_teleop import status_line
 
 

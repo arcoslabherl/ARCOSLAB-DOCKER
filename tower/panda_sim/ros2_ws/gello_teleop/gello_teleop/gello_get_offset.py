@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Compute joint offsets for a GELLO unit (port of gello_software's
-scripts/gello_get_offset.py).
+"""Compute the joint offsets of a GELLO unit held in a known pose.
 
-Hold the GELLO in a known pose (--start-joints, robot joint angles in rad),
-then run this tool. For each joint it finds the offset, a multiple of pi/2,
-that maps the raw servo angle to that pose. It also measures the gripper's
-open and closed angles.
+A port of gello_software's scripts/gello_get_offset.py. Hold the GELLO in
+a known pose (--start-joints, robot joint angles in rad, the Panda's J1..J7
+convention) with the trigger released, then run this tool. For each joint
+it finds the offset, a multiple of pi/2, that maps the raw servo angle to
+that pose, given the joint's sign. The gripper's open angle is the one
+read; the closed one assumes a 42 deg trigger travel.
 
-Prints a YAML block to paste into config/gello_panda.yaml.
+Prints a YAML block to paste into config/gello_panda.yaml. The first line
+of this docstring is the --help description.
 """
 
 import argparse
@@ -26,6 +28,7 @@ OFFSET_CANDIDATES = [
 
 
 def best_offset(raw, sign, start):
+    """The candidate offset with `sign * (raw - offset)` closest to `start`."""
     return min(
         OFFSET_CANDIDATES,
         key=lambda offset: abs(sign * (raw - offset) - start),
@@ -33,6 +36,7 @@ def best_offset(raw, sign, start):
 
 
 def read_average(backend, samples):
+    """The mean of `samples` reads per servo, averaging out the tick noise."""
     readings = [backend.read() for _ in range(samples)]
     return [sum(values) / samples for values in zip(*readings)]
 

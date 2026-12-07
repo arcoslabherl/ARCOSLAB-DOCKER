@@ -20,9 +20,10 @@ gello_driver:
     #
     # Until joint_offsets are set, only the fake backend starts.
     #
-    # Measured on the lab's GELLO with the sim's home pose. J7's offset is
-    # 5*pi/4, not a multiple of pi/2: the gripper opens sideways at J7 = 45 deg,
-    # like the Panda's hand. 'make gello-offsets' can't produce this value.
+    # Measured on the ARCoS-Lab GELLO with the simulator's home pose. J7's
+    # offset is 5*pi/4, not a multiple of pi/2: the gripper opens sideways at
+    # J7 = 45 deg, like the Panda's hand. 'make gello-offsets' can't produce
+    # this value.
     # In pi/2 units: [4, 2, 3, 2, 4, 2, 2.5]
     joint_offsets: [6.283185, 3.141593, 4.712389, 3.141593, 6.283185, 3.141593, 3.926991]
     joint_signs: [1, 1, 1, 1, 1, -1, 1]

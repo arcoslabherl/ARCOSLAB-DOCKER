@@ -4,7 +4,7 @@ import pytest
 
 from config import CALIBRATOR, REAL_CALIBRATOR, REAL_OVERRIDES
 
-# The lab driver as 'make real-driver' and the lab's real launch start it
+# The Panda driver as 'make real-driver' and the real launch start it
 DRIVER = "/asimilar/panda_arm"
 
 # Robot-independent safety settings: the real robot must get the same ones

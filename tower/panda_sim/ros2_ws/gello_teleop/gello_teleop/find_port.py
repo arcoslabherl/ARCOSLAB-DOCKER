@@ -99,6 +99,11 @@ def driver_settings():
 
 
 def main():
+    """A given port is translated and checked; `auto` pings every adapter.
+
+    Returns the exit code: 0 with the port on stdout, 1 with the reason on
+    stderr (also when the container has no /hostdev to look in).
+    """
     port = sys.argv[1] if len(sys.argv) > 1 else "auto"
 
     if port != "auto":
