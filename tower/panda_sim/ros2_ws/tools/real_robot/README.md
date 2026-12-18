@@ -45,6 +45,16 @@ stall for a few ms even with PREEMPT_RT. Measure with
 plugged in, with `powerprofilesctl set performance`. The success rate
 `robot-nudge` prints decides.
 
+On the laptop used in the lab (2026-11-30) the stalls (~3 ms) came from
+the Wi-Fi card waking from power save. With these, cyclictest's Max
+dropped below 0.3 ms and it ran every robot test:
+
+    iw dev wlan0 set power_save off            # persist: NetworkManager wifi.powersave = 2
+    sudo ufw allow in on eno1 from 172.16.0.2  # only if ufw is on: it drops the robot's packets
+
+Plug it into the same switch as the robot, and check `iw dev wlan0 get
+power_save` says `off` before each session.
+
 ## Robot commands
 
 None of them move the arm without asking for `yes` first, except

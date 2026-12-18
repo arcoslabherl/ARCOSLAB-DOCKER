@@ -16,6 +16,7 @@ run from this folder (`tower/panda_sim/`).
 | Calibrate a GELLO, change its settings, see its safety checks | [GELLO README](ros2_ws/gello_teleop/README.md) |
 | Test the real driver without the robot | [fake libfranka README](ros2_ws/tools/fake_franka/README.md) |
 | Find a command | `make help` (everyday) or `make help-all` (all) |
+| See what was tested on the real Panda and what is left | [Project status](#project-status-december-2026) |
 
 ## How it works
 
@@ -107,6 +108,64 @@ Closing a terminal also stops what it started. `make sim`,
 
 The simulated robot is under `/sim_asimilar_01`, the real one under
 `/asimilar`. The container is `panda-sim-tower`.
+
+## Project status (December 2026)
+
+**Done and verified:**
+
+- Simulator: the GELLO teleoperates the simulated Panda, with the real
+  driver's limits (tests: `make test`).
+- Real Panda, lab sessions 2026-11-17 to 2026-11-30: **all seven joints
+  passed L0-L4 one at a time** (the levels in [TELEOP.md](TELEOP.md)):
+  `robot-nudge` ±2/5/10° with and without `NOLIMIT=1`, the driver
+  holding the arm, `robot-nudge VIA=driver` ±2/5/10°, and the GELLO with
+  `JOINTS=<n> RANGE=10`.
+- A laptop works as the robot computer (setup in the
+  [real robot README](ros2_ws/tools/real_robot/README.md)). It lost
+  4-22 control packets per nudge, against 38-65 on the lab computer
+  `arcospanda`.
+
+**Written but not yet run on the real Panda** (checked only in the
+simulator and with the [fake libfranka](ros2_ws/tools/fake_franka/README.md)):
+
+- `enable_tolerance` 1° in `panda_real.yaml` (the robot runs were at 2°,
+  which made the arm step up to 1.5° at enable).
+- The gripper: `make robot-gripper` and the GELLO's trigger
+  (`gripper_max_width` 0.075 m, grasp past half the trigger).
+- The new status and command messages (same logic as the tested code).
+
+**Next steps on the robot**, each only after the previous one passes,
+with a second person on the white button:
+
+1. L0 and L2 again (`make robot-echo`, then the driver holds the arm 30 s).
+2. GELLO ±10° one joint at a time again (`JOINTS=7` .. `JOINTS=1`), with
+   the 1° tolerance.
+3. Seven joints together: `make gello ROBOT=real GRIPPER=off
+   JOINTS=1,2,3,4,5,6,7 RANGE=10`.
+4. Gripper alone, driver enabled and the GELLO disabled: `make
+   robot-gripper CMD=move WIDTH=0.06`, then 0.07, then `CMD=grasp`. Also
+   `WIDTH=0.08` (wider than the Hand) once, on purpose: the driver's
+   gripper callback has no try/catch, so a failed command may end the
+   whole driver (reflex, the arm stays still). If it prints `DRIVER
+   DOWN?`, add a try/catch to the driver before going on.
+5. GELLO + gripper on J7 (`make gello ROBOT=real JOINTS=7 RANGE=10`),
+   then on all seven joints.
+6. Bigger ranges (`RANGE=20`, then 45). `robot-nudge` refuses more than
+   10° (`MAX_DEGREES` in `driver_nudge.py` and `nudge.cpp`); the ruckig
+   limits for faster motion are still to be chosen.
+
+**Open issues** (none stopped the tests):
+
+- J2/J4: the robot's commanded pose drops ~0.3-0.4° (the gravity sag)
+  between driver restarts. Slow and visible; the cause is unknown.
+- At rest the measured pose stays 0.1-0.6° from the commanded one (most
+  on J2/J4). The driver nudge accepts 0.015 rad (0.86°) as reached.
+- The load set in Desk is the Franka Hand's default; it doesn't include
+  the camera mount on the flange. Weigh it before changing the load.
+- `arcospanda` loses more control packets than the laptop; cause
+  unknown (Docker vs native and a direct cable are untested).
+- The driver patch `patches/panda_driver_safety.patch` is not approved
+  for the robot and was not needed in any test.
 
 ## Project structure
 
