@@ -119,6 +119,14 @@ They don't use the Jetson base image either. Follow
 - [TeleVision — Setup and Usage](tower/television/README.md)
 - [Ouster OS1-128 on x86_64 — Setup and Usage](tower/ouster_ros/README.md)
 
+## License
+
+GNU General Public License v3.0, see [LICENSE](LICENSE), the same license
+as the ARCoS-Lab repositories this project builds on. Third-party code keeps
+its own license, noted in the file: the libfranka rate limiter copied into
+`tower/panda_sim/ros2_ws/tools/fake_franka/src/rate_limiting.h` is
+Apache-2.0 (Franka Emika GmbH).
+
 ## About
 
 Developed as part of robotics research and development activities at **ARCoS Lab, University of Costa Rica**.
