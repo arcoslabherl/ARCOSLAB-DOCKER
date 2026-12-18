@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Watches the driver for N seconds: gaps in panda_arm/state, changes of
-the reported position, of status.enabled / emergencystop and of
-/gello/enabled.
+"""Watch the Panda driver's topics for a while and print what changed.
 
-  python3 monitor.py <seconds> [--ns /asimilar]
+Subscribes under the driver's namespace (``/asimilar`` by default) and,
+after ``duration`` seconds, prints the number of ``panda_arm/state``
+messages, the three largest gaps between them (ms, with the time they
+ended) and a time-stamped list of events: the state position going from or
+to all zeros (the real driver publishes zeros until its first control cycle
+fills the state), changes of ``status`` (all joints enabled, any emergency
+stop) and of ``/gello/enabled``. A hand tool for looking at a state gap or
+a reflex while something else runs.
+
+Usage: python3 monitor.py <seconds> [--ns /asimilar]
 """
 
 import argparse
@@ -16,6 +23,7 @@ from std_msgs.msg import Bool
 
 
 def main():
+    """Subscribe, spin for the duration, then print the report."""
     parser = argparse.ArgumentParser()
     parser.add_argument("duration", type=float)
     parser.add_argument("--ns", default="/asimilar")

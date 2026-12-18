@@ -4,7 +4,8 @@
 # /asimilar, node panda_arm, joint_states remapped to /asimilar/joint_states,
 # cycle_freq 300. Only the driver: no platform, RViz or robot_state_publisher.
 # Fake settings come from FAKE_FRANKA_* / FAKE_GRIPPER_* (see README.md).
-#   run_driver.sh [--patched]   (--patched: the driver with our patch applied)
+#   run_driver.sh [--patched]
+#   --patched: the driver with patches/panda_driver_safety.patch applied
 # Run inside the container.
 set -e
 

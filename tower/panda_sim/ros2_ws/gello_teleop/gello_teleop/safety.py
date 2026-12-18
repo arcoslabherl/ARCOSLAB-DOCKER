@@ -1,4 +1,7 @@
-"""Safety checks of the GELLO calibrator. Pure functions, no ROS."""
+"""Safety checks of the GELLO calibrator. Pure functions, no ROS.
+
+Angles are in rad, J1..J7; times are seconds from a monotonic clock.
+"""
 
 import math
 
@@ -33,6 +36,7 @@ def limits_with_margin(lower, upper, margin):
 
 
 def clip_to_limits(positions, lower, upper):
+    """Each position clamped to its [lower, upper], per joint."""
     return [
         max(low, min(high, position))
         for position, low, high in zip(positions, lower, upper)

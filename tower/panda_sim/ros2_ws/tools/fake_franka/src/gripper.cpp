@@ -1,5 +1,8 @@
-// Fake libfranka Gripper (Franka Hand). Blocking calls, like libfranka.
-// See README.md for the environment variables.
+/// @file gripper.cpp
+/// Fake libfranka Gripper (Franka Hand). Interface in include/franka/gripper.h.
+/// The fingers move in 10 ms steps at the commanded speed on the calling
+/// thread, so every command blocks about as long as the real one; an object
+/// between the fingers stops them. Settings: README.md.
 
 #include <franka/exception.h>
 #include <franka/gripper.h>
@@ -17,8 +20,8 @@ namespace franka {
 
 namespace {
 
-constexpr double kMaxWidth = 0.08;  // m
-constexpr double kStep = 0.01;      // s, simulation step of a move
+constexpr double kMaxWidth = 0.08;  // m, the Franka Hand's full opening
+constexpr double kStep = 0.01;      // s, simulation step of a move (sleep per step)
 
 double env_double(const char* name, double fallback) {
   const char* value = std::getenv(name);
@@ -36,8 +39,10 @@ struct Gripper::Impl {
   double homing_time = 2.0;  // s
   std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 
-  // Moves towards target at speed. Returns the final width. Stops at the
-  // object when closing onto it.
+  // Moves towards target (m) at speed (m/s, clipped to max_speed) in kStep
+  // steps and returns the final width. Closing from at or above the object
+  // to a target below it stops at the object; opening is never blocked.
+  // *blocked tells whether it stopped short of the target.
   double run(double target, double speed, bool* blocked) {
     speed = std::min(std::fabs(speed), max_speed);
     *blocked = false;

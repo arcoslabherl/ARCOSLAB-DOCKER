@@ -1,5 +1,11 @@
-// Fake libfranka Robot: runs the driver's motion generator at 1 kHz and checks
-// every command the way the Panda's controller would. See README.md.
+/// @file robot.cpp
+/// Fake libfranka Robot: runs the caller's motion generator at 1 kHz and judges
+/// every command the way the Panda's controller would. The interface is
+/// documented in include/franka/robot.h; this file documents the mechanisms:
+/// the loop, the limit checks by finite differences, the rate limiter stage,
+/// the lost-packet extrapolation, the lagged measured pose and the summary.
+/// Not modelled: dynamics, contact, real-time scheduling, the low-pass filter
+/// and the robot's 20-packet communication limit. Settings: README.md.
 
 #include <franka/exception.h>
 #include <franka/robot.h>
@@ -22,20 +28,28 @@ namespace franka {
 namespace {
 
 constexpr int kJoints = 7;
-constexpr double kDt = 0.001;  // the robot always assumes 1 ms per command
+// s: the robot judges every command as 1 ms after the previous q_d
+constexpr double kDt = 0.001;
 
-// Franka Panda (FER) limits, as in libfranka's rate_limiting.h for the Panda
-// and Franka's datasheet. Verify against the docs of the libfranka version
-// that will run on the tower.
+// Franka Panda (FER) limits used for the violation checks: velocity (rad/s),
+// acceleration (rad/s^2) and jerk (rad/s^3) are the nominal values of
+// libfranka 0.8.0's rate_limiting.h (the copy in src/rate_limiting.h; its
+// limiter works slightly below them, minus kLimitEps and a 3-packet margin);
+// the position limits (rad) are from Franka's datasheet.
 constexpr std::array<double, kJoints> kMaxVelocity{2.175, 2.175, 2.175, 2.175, 2.61, 2.61, 2.61};
 constexpr std::array<double, kJoints> kMaxAcceleration{15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0};
 constexpr std::array<double, kJoints> kMaxJerk{7500.0, 3750.0, 5000.0, 6250.0, 7500.0, 10000.0, 10000.0};
 constexpr std::array<double, kJoints> kLowerLimit{-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973};
 constexpr std::array<double, kJoints> kUpperLimit{2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973};
 
-// Callback time above which the real robot starts losing packets.
+// us. A callback slower than this counts as "slow" in the summary: the real
+// robot needs the answer well inside the 1 ms cycle or it loses packets.
 constexpr double kCallbackBudgetUs = 300.0;
 
+// One counter per check, named with libfranka's reflex for it so a violation
+// reads like the robot's own error: the robot reports an acceleration over
+// the limit as a velocity discontinuity and a jerk over the limit as an
+// acceleration discontinuity.
 enum Violation { kVel = 0, kAcc, kJerk, kPos, kNumViolations };
 const char* const kViolationNames[kNumViolations] = {
     "joint_motion_generator_velocity_limits_violation",
@@ -44,6 +58,7 @@ const char* const kViolationNames[kNumViolations] = {
     "joint_position_limits_violation",
 };
 
+// Environment variable or its fallback (README.md lists them).
 std::string env(const char* name, const char* fallback) {
   const char* value = std::getenv(name);
   return value != nullptr ? std::string(value) : std::string(fallback);
@@ -54,6 +69,7 @@ double env_double(const char* name, double fallback) {
   return value != nullptr ? std::atof(value) : fallback;
 }
 
+// Seven joint angles (rad) separated by spaces; exits on anything else.
 std::array<double, kJoints> parse_pose(const std::string& text) {
   std::array<double, kJoints> pose{};
   std::istringstream stream(text);
@@ -66,6 +82,7 @@ std::array<double, kJoints> parse_pose(const std::string& text) {
   return pose;
 }
 
+// Seven values on one line, for the messages.
 std::string fmt7(const std::array<double, kJoints>& v, int precision = 4) {
   std::ostringstream out;
   out.precision(precision);
@@ -78,37 +95,47 @@ std::string fmt7(const std::array<double, kJoints>& v, int precision = 4) {
 
 }  // namespace
 
+// The robot's side. The mutex guards what other threads read: q and q_d
+// through readOnce(), and stats through the summary; control() itself runs
+// on the caller's thread.
 struct Robot::Impl {
   std::mutex mutex;
-  std::array<double, kJoints> q{};    // "measured" position
-  std::array<double, kJoints> q_d{};  // last command accepted
-  bool strict = false;
+  std::array<double, kJoints> q{};    // "measured" position, rad: q_d with a first-order lag
+  std::array<double, kJoints> q_d{};  // last command accepted, rad
+  bool strict = false;  // FAKE_FRANKA_STRICT: a violation ends control() with a reflex
   int lose_every = 0;  // drop 2 packets every N cycles (FAKE_FRANKA_LOSE_EVERY), 0 = never
   bool extrapolate_acceleration = true;  // FAKE_FRANKA_EXTRAPOLATE: acceleration | velocity
   int limit_rate_override = -1;          // FAKE_FRANKA_LIMIT_RATE: unset = as the caller asks
-  bool in_control = false;
-  double tau = 0.01;
-  int report_max = 5;
-  std::string reflex_file;
-  std::string summary_file;
-  FILE* log = nullptr;
-  int segment = 0;
+  bool in_control = false;  // readOnce() refuses while true
+  double tau = 0.01;  // s, time constant of the measured pose's lag (FAKE_FRANKA_TAU)
+  int report_max = 5;  // violations printed per type, and stalls; the rest only counted
+  std::string reflex_file;   // touch it to inject a reflex
+  std::string summary_file;  // touch it to print the summary so far
+  FILE* log = nullptr;  // FAKE_FRANKA_LOG, one CSV row per cycle
+  int segment = 0;  // control() calls so far; numbers the summaries and the log rows
   bool error = false;  // a reflex happened; automaticErrorRecovery() clears it
 
-  // Statistics of the current control() call
+  // Statistics of the current control() call, reset at its start.
   struct Stats {
-    uint64_t cycles = 0;
-    uint64_t missed = 0;  // cycles lost because the loop overran (host jitter)
-    uint64_t slow_callbacks = 0;
+    uint64_t cycles = 0;  // callbacks run
+    // cycles lost: the loop overran (host jitter) plus the packets
+    // FAKE_FRANKA_LOSE_EVERY drops
+    uint64_t missed = 0;
+    uint64_t slow_callbacks = 0;  // callbacks over kCallbackBudgetUs
     double max_callback_us = 0.0;
-    uint64_t stalls = 0;  // command identical to the previous one while moving
+    uint64_t stalls = 0;  // raw command identical to the previous one while moving (a velocity step)
     uint64_t limited = 0;  // cycles where the rate limiter changed the command
     double max_limited = 0.0;  // largest change it made (rad)
-    uint64_t saturated = 0;  // cycles with |ddq_d| at >= 90 % of the limit
-    std::array<double, kJoints> peak_v{}, peak_a{}, peak_j{};
-    std::array<uint64_t, kNumViolations> violations{};
+    uint64_t saturated = 0;  // cycles with the accepted |ddq_d| at >= 90 % of the limit on some joint
+    std::array<double, kJoints> peak_v{}, peak_a{}, peak_j{};  // of the raw command, per joint
+    std::array<uint64_t, kNumViolations> violations{};  // per check, one count per joint and cycle
   } stats;
 
+  // The summary printed when control() ends, or on request: the cycle count
+  // and its time at 1 ms each; missed, slow and slowest callbacks; stalls;
+  // what the rate limiter had to change (0 with a good command stream);
+  // the raw peaks per joint as values and as fractions of the limits; and
+  // the violation counts. Call with the mutex held.
   void print_summary(const char* why) {
     const Stats& s = stats;
     std::fprintf(stderr,
@@ -145,6 +172,9 @@ struct Robot::Impl {
   }
 };
 
+// Reads the settings and opens the CSV log. Log columns: seg (control()
+// call), k (cycle in it), t (s), step_ms (period handed to the callback),
+// cb_us, c0..c6 raw command, q0..q6 measured pose, d0..d6 accepted q_d.
 Robot::Robot(const std::string& franka_address, RealtimeConfig, size_t) : impl_(new Impl) {
   if (env("FAKE_FRANKA_UNREACHABLE", "0") == "1") {
     throw NetworkException("libfranka (fake): Connection to FCI failed. Robot unreachable at " +
@@ -232,6 +262,12 @@ void Robot::setCartesianImpedance(const std::array<double, 6>&) {
   std::fprintf(stderr, "[fake_franka] setCartesianImpedance\n");
 }
 
+// The 1 kHz loop. Every cycle: poll the trigger files, call the motion
+// generator, judge its raw command by finite differences from the robot's
+// q_d/dq_d/ddq_d, pass it through the rate limiter, make the result the new
+// q_d, move the measured pose towards it, log, then sleep until the next
+// 1 ms slot; cycles the host overslept and forced losses are extrapolated.
+// Runs on the caller's thread until motion_finished or an exception.
 void Robot::control(JointPositionsCallback callback, ControllerMode, bool limit_rate,
                     double cutoff_frequency) {
   Impl& m = *impl_;
@@ -274,7 +310,10 @@ void Robot::control(JointPositionsCallback callback, ControllerMode, bool limit_
 
   try {
     while (true) {
-      // Trigger files, checked every 10 cycles (cheap enough at 1 kHz)
+      // Trigger files, polled every 10 cycles (10 ms, cheap enough at 1 kHz)
+      // and removed once seen. The summary file prints without stopping; the
+      // reflex file ends control() like a reflex and leaves the error set, so
+      // the next control() is refused until automaticErrorRecovery().
       FILE* trigger = k % 10 == 0 ? std::fopen(m.summary_file.c_str(), "r") : nullptr;
       if (trigger != nullptr) {
         std::fclose(trigger);
@@ -312,14 +351,20 @@ void Robot::control(JointPositionsCallback callback, ControllerMode, bool limit_
           throw ControlException("libfranka (fake): command is not finite (NaN/inf)");
         }
       }
-      // What the robot receives: the command after libfranka's rate limiter
+      // What the robot receives: the command after libfranka's rate limiter,
+      // which clamps velocity, acceleration and jerk from the robot's own
+      // q_d/dq_d/ddq_d (src/rate_limiting.h). Off when the caller asks.
       const std::array<double, kJoints> c =
           limit ? libfranka_080::limitRate(raw, q_d, dq_d, ddq_d) : raw;
 
       // Violations and peaks are of the caller's raw command, judged from the
-      // robot's q_d/dq_d/ddq_d: a violation is a caller (driver) problem that
-      // the rate limiter, when on, has to fix. v and a are what the robot
-      // accepted (after the limiter).
+      // robot's q_d/dq_d/ddq_d by finite differences over 1 ms: a violation
+      // is a caller (driver) problem that the rate limiter, when on, has to
+      // fix. v and a are what the robot accepted (after the limiter). A stall
+      // is the same raw command as the previous cycle while some |dq_d| is
+      // over 1e-3 rad/s: the caller froze its output while moving, a velocity
+      // step. Saturated: an accepted |a| at 90 % of the limit, the limiter is
+      // about to act.
       std::array<double, kJoints> v{}, a{};
       bool moving_before = false, same = true, changed = false, saturated = false;
       for (int i = 0; i < kJoints; i++) {
@@ -380,7 +425,9 @@ void Robot::control(JointPositionsCallback callback, ControllerMode, bool limit_
       dq_d = v;
       ddq_d = a;
 
-      // The robot follows q_d with a first-order lag.
+      // The measured pose follows q_d with a first-order lag of time constant
+      // tau (q += (q_d - q) * dt/tau; tau <= 1 ms makes it immediate). Under
+      // the mutex: readOnce() reads q and q_d from other threads.
       {
         std::lock_guard<std::mutex> lock(m.mutex);
         for (int i = 0; i < kJoints; i++) {
@@ -410,7 +457,9 @@ void Robot::control(JointPositionsCallback callback, ControllerMode, bool limit_
         return;
       }
 
-      // 1 kHz. If the loop overran, the lost cycles count as lost packets.
+      // 1 kHz on a fixed grid (sleep_until). Whole cycles the host overslept
+      // count as lost packets, like a late answer on the real robot; the
+      // callback then gets a longer Duration, as libfranka's does.
       next += std::chrono::milliseconds(1);
       auto now = std::chrono::steady_clock::now();
       step_ms = 1;
@@ -429,7 +478,8 @@ void Robot::control(JointPositionsCallback callback, ControllerMode, bool limit_
         // ahead and the next command is judged (and rate-limited) from there.
         // libfranka 0.8.0's rate_limiting.h: "When a packet is lost, FCI
         // assumes a constant acceleration model"; FAKE_FRANKA_EXTRAPOLATE=
-        // velocity keeps the velocity instead (our first model, 2026-11-17).
+        // velocity keeps the velocity instead (the model used before
+        // 2026-11-17). The measured pose keeps lagging behind meanwhile.
         std::lock_guard<std::mutex> lock(m.mutex);
         for (uint64_t n = 0; n < lost; n++) {
           for (int i = 0; i < kJoints; i++) {
@@ -449,6 +499,8 @@ void Robot::control(JointPositionsCallback callback, ControllerMode, bool limit_
       std::this_thread::sleep_until(next);
     }
   } catch (const Exception& ex) {
+    // The summary is printed either way; the exception goes on to the caller
+    // (the driver's libfranka_thread catches it and flags the emergency).
     std::fprintf(stderr, "[fake_franka] control() throws: %s\n", ex.what());
     finish("exception");
     throw;

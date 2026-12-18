@@ -9,6 +9,7 @@ import math
 
 
 def raw_to_joints(raw, offsets, signs):
+    """Joint angles `sign * (raw - offset)`, per joint (rad)."""
     return [
         sign * (angle - offset)
         for angle, offset, sign in zip(raw, offsets, signs)
@@ -28,6 +29,7 @@ def turns_to(joints, reference):
 
 
 def apply_turns(joints, turns):
+    """Each joint plus its whole turns (2 pi rad each), from `turns_to`."""
     return [joint + count * math.tau for joint, count in zip(joints, turns)]
 
 

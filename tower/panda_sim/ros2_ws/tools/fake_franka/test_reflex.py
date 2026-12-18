@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
-"""Reflex during teleop, against the driver on the fake libfranka.
+"""Reflex during teleoperation, against the driver on the fake libfranka.
 
-Expects the driver (run_driver.sh) and the GELLO (fake backend, config
-pointed at /asimilar) to be running; test_reflex.sh starts both.
+Expects the driver (run_driver.sh, namespace /asimilar) and the GELLO (fake
+backend, robot:=real so it points at /asimilar, swinging 0.01 rad to stay
+inside the enable tolerance) to be running; test_reflex.sh starts both.
 
-Checks:
-  1. GELLO enable is refused while the driver is disabled.
-  2. After enabling the driver, GELLO enables and the arm follows.
-  3. An injected reflex disables GELLO within 0.5 s.
-  4. Re-enabling the driver doesn't move the arm towards the GELLO
-     (GELLO stays disabled), and GELLO enable works again once matched.
+Checks and pass criteria:
+  1. Driver disabled: /gello/enable, retried for 3 s, is always refused.
+  2. Driver enabled ("Success"): /gello/enable succeeds within 15 s of
+     retries (as soon as the swinging GELLO matches), and /gello/enabled
+     reads true 2 s later.
+  3. Reflex: touching FAKE_FRANKA_REFLEX_FILE makes the fake abort
+     control(); /gello/enabled must turn false within MAX_DISABLE_DELAY
+     (0.5 s), the calibrator reacting to emergencystop in status.
+  4. Driver re-enabled after 4 s (the GELLO kept swinging, the arm stayed
+     frozen): "Success"; no joint moves more than MAX_MOTION (0.02 rad)
+     during 3 s (the driver must hold q_d, not jump towards the GELLO);
+     the GELLO is still disabled; /gello/enable succeeds again once matched.
+
+Exit status 1 when a check fails or the driver's state never arrived.
 """
 
 import os
@@ -30,6 +39,8 @@ MAX_MOTION = 0.02         # rad, arm motion allowed after the driver re-enable
 
 
 class Test(Node):
+    """Watches state and /gello/enabled; calls the driver and GELLO services."""
+
     def __init__(self):
         super().__init__("fake_franka_test_reflex")
         self.state = None
@@ -40,17 +51,25 @@ class Test(Node):
         self.gello = self.create_client(SetBool, "/gello/enable")
 
     def on_state(self, msg):
+        """Keeps the arm's measured position."""
         self.state = list(msg.position)
 
     def on_enabled(self, msg):
+        """Keeps the calibrator's enabled flag (/gello/enabled, 20 Hz)."""
         self.gello_enabled = msg.data
 
     def spin_for(self, seconds):
+        """Spins for `seconds`."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.01)
 
     def call(self, client, request, timeout=10.0):
+        """Calls a service and returns its response.
+
+        Raises:
+            RuntimeError: the service is missing or the call times out.
+        """
         if not client.wait_for_service(timeout_sec=timeout):
             raise RuntimeError(f"service {client.srv_name} unavailable")
         future = client.call_async(request)
@@ -62,17 +81,27 @@ class Test(Node):
         return future.result()
 
     def driver(self, enable):
+        """Enables or disables the driver (8 flags: 7 joints + gripper).
+
+        Returns the service's result string.
+        """
         request = Modes.Request()
         request.mode = 0
         request.enable = [enable] * 8
         return self.call(self.control, request).result
 
     def gello_enable(self, data=True):
+        """Asks the calibrator to enable (or disable); returns the SetBool response."""
         request = SetBool.Request()
         request.data = data
         return self.call(self.gello, request)
 
     def gello_enable_retry(self, seconds=15.0):
+        """Calls /gello/enable every 0.3 s until it succeeds or `seconds` pass.
+
+        Returns:
+            The last response, successful or not.
+        """
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             response = self.gello_enable()
@@ -83,6 +112,7 @@ class Test(Node):
 
 
 def main():
+    """Runs the four checks and returns the exit status."""
     rclpy.init()
     node = Test()
     failures = []

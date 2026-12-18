@@ -68,7 +68,11 @@ if [[ "$MODE" == "teleop" ]]; then
             impedance_control_msgs/msg/PosRef \
             "{position: [0.0, 0.0, 0.0, -1.57, 0.0, 1.57, 0.71]}" >/dev/null
 
-        echo "Panda at home pose. Ready for GELLO."
+        if [[ -t 1 ]]; then
+            echo -e "\n\033[32;1mPanda at home pose. Ready for GELLO: make gello in another terminal.\033[0m"
+        else
+            echo "Panda at home pose. Ready for GELLO."
+        fi
     ) &
 else
     LAUNCH_ARGS=(use_rbc:=true)
@@ -86,8 +90,18 @@ SETUP_PID=$!
 # Stop the initialization helper when the simulator exits
 trap 'kill "$SETUP_PID" 2>/dev/null || true' EXIT
 
+# Short log lines ("[INFO] [node]: message"), and the startup chatter that
+# says nothing (RViz's graphics probes, one line per URDF segment, pids)
+# kept out of the terminal; launch's log file under ~/.ros/log has it all.
+# The filter ignores Ctrl+C so it drains launch's last lines; it ends when
+# launch closes the pipe.
+export RCUTILS_CONSOLE_OUTPUT_FORMAT='[{severity}] [{name}]: {message}'
+NOISE='got segment |process started with pid|All log files can be found|Default logging verbosity|QStandardPaths|amdgpu: |bad things may happen|Stereo is NOT SUPPORTED|OpenGl version|^Test$|/share/arcos-lab-asimilar-robot-startup$'
+
 # Keep the simulator in the foreground
+set -o pipefail
 ros2 launch \
     arcos-lab-asimilar-robot-startup \
     arcos-lab-asimilar-robot-startup-sim.launch.py \
-    "${LAUNCH_ARGS[@]}"
+    "${LAUNCH_ARGS[@]}" 2>&1 \
+    | (trap '' INT; grep --line-buffered -v -E "$NOISE" || true)

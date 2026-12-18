@@ -3,7 +3,7 @@
 # alone) and real_robot/driver_nudge.py (through the real driver, with the fake
 # GELLO configured for the real robot). Checks the refusals, that the joint
 # goes and comes back, and that no command breaks the Panda's limits.
-#   test_nudge.sh [--patched]   (--patched: the driver with our patch)
+#   test_nudge.sh [--patched]   (--patched: the driver with the safety patch)
 # Run inside the container, with nothing else running on /asimilar or /gello.
 
 source /opt/ros/humble/setup.bash
@@ -72,7 +72,7 @@ export FAKE_FRANKA_LOSE_EVERY=97
 setsid "$TOOLS/fake_franka/run_driver.sh" "$@" > "$OUT/driver.out" 2>&1 &
 DRIVER=$!
 # The fake GELLO oscillates 0.1 rad by default, more than the real robot's
-# 2 deg enable tolerance: here it stays within 0.01 rad of the arm's pose.
+# 1 deg enable tolerance: here it stays within 0.01 rad of the arm's pose.
 FAKE_GELLO_CONFIG=/tmp/gello_fake_test.yaml
 sed 's/^\(\s*fake_amplitude:\).*/\1 0.01/' \
     /ros2_ws/gello_teleop/config/gello_panda.yaml > "$FAKE_GELLO_CONFIG"

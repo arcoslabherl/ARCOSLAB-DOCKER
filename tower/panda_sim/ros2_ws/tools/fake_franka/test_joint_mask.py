@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
-"""GELLO joint mask (make gello ROBOT=real JOINTS=7 RANGE=10), against the
-driver on the fake libfranka.
+"""GELLO joint mask against the driver on the fake libfranka.
 
-Expects the driver (run_driver.sh) and the GELLO (fake backend, every joint
-swinging 0.3 rad, joints:=7 range:=10) to be running; test_joint_mask.sh
-starts both.
+The case is `make gello ROBOT=real JOINTS=7 RANGE=10`.
 
-Checks:
-  1. GELLO enables with only J7 matching (the other joints are far).
-  2. While enabled, posref holds J1..J6 at the pose at enable and keeps J7
-     within 10 degrees of it, reaching that bound (the GELLO goes past it).
-  3. The arm's J1..J6 don't move.
+Expects the driver (run_driver.sh, namespace /asimilar) and the GELLO (fake
+backend, every joint swinging 0.3 rad at 0.1 Hz, joints:=7 range:=10) to be
+running; test_joint_mask.sh starts both. The driver is enabled first.
+
+Checks and pass criteria:
+  1. Enable with only J7 matching: /gello/enable is retried for up to 20 s
+     and must succeed; no refusal message may name J1..J6 (the mask leaves
+     them out of the pose check); the GELLO's J1..J6 were more than 5 deg
+     from the arm at the moment it enabled.
+  2. posref while enabled, watched for WATCH (12 s, more than one swing):
+     more than 100 posref messages; J1..J6 in every one equal the commanded
+     pose at enable within HOLD_TOLERANCE (1e-5 rad); J7 never further than
+     RANGE (10 deg) from it, and at least RANGE - DEADBAND - 1e-3 rad away
+     at some point (the GELLO swings 17 deg, so the bound must be reached;
+     the deadband keeps the sent target one band behind the clipped one).
+  3. The arm's J1..J6 measured motion stays under MAX_ARM_MOTION (0.005 rad).
+
+Exit status 1 when a check fails or the driver's state never arrived.
 """
 
 import math
@@ -27,12 +37,15 @@ from std_srvs.srv import SetBool
 
 NS = "/asimilar"
 RANGE = math.radians(10.0)
+DEADBAND = 0.0044         # rad, gello_panda.yaml: targets stay this far behind
 HOLD_TOLERANCE = 1e-5     # rad: held joints get the enable pose, unchanged
 MAX_ARM_MOTION = 0.005    # rad, measured motion allowed on the held joints
 WATCH = 12.0              # s, more than one GELLO swing (0.1 Hz)
 
 
 class Test(Node):
+    """Watches state, posref and the GELLO; calls the driver and GELLO services."""
+
     def __init__(self):
         super().__init__("fake_franka_test_joint_mask")
         self.state = None
@@ -46,21 +59,30 @@ class Test(Node):
         self.gello = self.create_client(SetBool, "/gello/enable")
 
     def on_state(self, msg):
+        """Keeps the arm's measured and commanded (q_d) positions."""
         self.state = list(msg.position)
         self.commanded = list(msg.cmdedposition)
 
     def on_gello(self, msg):
+        """Keeps the GELLO's pose, already in Panda convention."""
         self.gello_pose = list(msg.position)
 
     def on_posref(self, msg):
+        """Collects every posref the calibrator publishes."""
         self.posrefs.append(list(msg.position))
 
     def spin_for(self, seconds):
+        """Spins for `seconds`."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.01)
 
     def call(self, client, request, timeout=10.0):
+        """Calls a service and returns its response.
+
+        Raises:
+            RuntimeError: the service is missing or the call times out.
+        """
         if not client.wait_for_service(timeout_sec=timeout):
             raise RuntimeError(f"service {client.srv_name} unavailable")
         future = client.call_async(request)
@@ -72,18 +94,24 @@ class Test(Node):
         return future.result()
 
     def driver(self, enable):
+        """Enables or disables the driver (8 flags: 7 joints + gripper).
+
+        Returns the service's result string.
+        """
         request = Modes.Request()
         request.mode = 0
         request.enable = [enable] * 8
         return self.call(self.control, request).result
 
     def gello_enable(self, data=True):
+        """Asks the calibrator to enable (or disable); returns the SetBool response."""
         request = SetBool.Request()
         request.data = data
         return self.call(self.gello, request)
 
 
 def main():
+    """Runs the three checks and returns the exit status."""
     rclpy.init()
     node = Test()
     failures = []
@@ -103,8 +131,9 @@ def main():
         node.spin_for(1.5)
 
         print("1. Enable with only J7 matching")
-        # J7 swings 0.3 rad around the arm's pose: it's within the 2 degree
-        # tolerance only near each crossing; the other joints are far then
+        # J7 swings 0.3 rad around the arm's pose: it's within the 1 degree
+        # enable tolerance (panda_real.yaml) only near each crossing; the
+        # other joints are far then
         end = time.monotonic() + 20.0
         refusals = set()
         response = None
@@ -143,7 +172,8 @@ def main():
         j7 = max(abs(ref[6] - hold[6]) for ref in node.posrefs)
         check(j7 <= RANGE + 1e-6,
               f"J7 within 10 deg of the pose at enable ({math.degrees(j7):.2f} deg)")
-        check(j7 >= RANGE - 1e-3,
+        # The deadband keeps the sent target one band behind the clipped one
+        check(j7 >= RANGE - DEADBAND - 1e-3,
               f"J7 reached the range limit (the GELLO goes 17 deg): {math.degrees(j7):.2f} deg")
 
         print("3. The arm")

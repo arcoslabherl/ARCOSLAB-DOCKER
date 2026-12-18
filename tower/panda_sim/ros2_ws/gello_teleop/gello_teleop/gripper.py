@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 @dataclass
 class GripperCommand:
+    """One Pandagripper request, minus the speed (a calibrator parameter)."""
+
     cmd: str              # "move" or "grasp"
     width: float          # m
     force: float = 0.0    # N
@@ -19,6 +21,22 @@ class GripperCommand:
 
 
 class GripperControl:
+    """Decides the gripper commands from the trigger and the measured width.
+
+    Inputs: `set_trigger` (0 open .. 1 closed, from /gello/gripper) and
+    `set_width` (m, from the driver's joint state), each with its time (s).
+    The trigger maps to a width linearly, `max_width * (1 - trigger)`. A
+    'move' is only issued when that width is `min_change` (m) away from the
+    last one sent: the service blocks until the fingers stop, so small
+    steps keep each call short and the gripper close to the trigger.
+
+    With `grasp` (the real Panda), pressing past `grasp_threshold` sends one
+    'grasp' with `grasp_force` (N) and nothing more until the trigger drops
+    below `grasp_release` (hysteresis): the real Hand's 'move' fails on
+    contact, a 'grasp' holds. Off in the simulator, where a 'grasp' never
+    finishes without an object.
+    """
+
     def __init__(self, max_width, min_change, enable_tolerance, state_timeout,
                  state_topic, grasp, grasp_threshold, grasp_release,
                  grasp_force):
@@ -51,6 +69,7 @@ class GripperControl:
         return self.trigger_time is not None and now - self.trigger_time < timeout
 
     def trigger_width(self):
+        """The width (m) the trigger asks for: `max_width` open, 0 closed."""
         return self.max_width * (1.0 - self.trigger)
 
     def reset(self):
@@ -59,8 +78,15 @@ class GripperControl:
         self.grasping = False
 
     def enable_check(self, now):
-        """Whether the trigger lets control start: (ok, problem, hint)."""
-        # A GELLO without trigger
+        """Whether the trigger lets control start: (ok, problem, hint).
+
+        A GELLO that never sent a trigger is not checked. Otherwise the
+        measured width must be fresh (`state_timeout`) and within
+        `enable_tolerance` (m) of the trigger's width, so enabling doesn't
+        open the gripper and drop what it holds; in the grasp zone any width
+        passes, because a grasp only closes. `problem` is the service's
+        answer, `hint` the status block's item.
+        """
         if self.trigger_time is None:
             return True, None, None
 
@@ -87,7 +113,15 @@ class GripperControl:
                 f"gripper {abs(difference) * 1000:.0f} mm, {action}")
 
     def next_command(self):
-        """The command to send now, or None. Assumes it will be sent."""
+        """The command to send now, or None. Assumes it will be sent.
+
+        Grasp mode first: while grasping, nothing until the trigger is below
+        `grasp_release`, and then the next 'move' is forced (`width_sent`
+        cleared); crossing `grasp_threshold` returns one 'grasp' at width 0
+        with `epsilon_outer` = `max_width`, so it succeeds on any object
+        size. Otherwise a 'move' to the trigger's width, only if it changed
+        by `min_change` since the last one.
+        """
         if self.grasp:
             if self.grasping:
                 # Hold until the trigger is released past the hysteresis

@@ -11,7 +11,7 @@ folder. Installation: [README](README.md#install).
 - `make gello-disable`: the arm brakes smoothly and stays where it is.
   The normal way to end teleoperation.
 - **Never `make robot-disable` or Ctrl+C on the driver to stop the
-  arm:** with the lab's driver that triggers a reflex.
+  arm:** with the Panda driver that triggers a reflex.
 
 ## Simulator
 
@@ -28,8 +28,8 @@ use `make gello-fake` instead of `make gello`.
     make gello
 
 Move the GELLO to the Panda's pose in RViz, trigger released. Terminal 2
-says which joints to move and which way, until it prints
-`GELLO matches the Panda: READY to enable`.
+shows which joints to move, how far and which way (one line per joint,
+updated in place), until it says `GELLO matches the Panda: READY to enable`.
 
     # Terminal 3
     make gello-enable       # the Panda follows the GELLO
@@ -116,7 +116,7 @@ first L1 run. With `JOINTS`, only those joints follow the GELLO, at most
     make gello ROBOT=real GRIPPER=off JOINTS=7 RANGE=5   # first sessions: one joint
 
 Move the GELLO to the **arm's** pose until terminal 3 prints
-`GELLO matches the Panda: READY to enable` (within 2°; with `JOINTS`,
+`GELLO matches the Panda: READY to enable` (within 1°; with `JOINTS`,
 only those joints). `GRIPPER=off` leaves the gripper alone.
 
     # Terminal 2

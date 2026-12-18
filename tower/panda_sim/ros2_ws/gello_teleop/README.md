@@ -24,18 +24,24 @@ flowchart LR
 | `conversion.py` | Raw servo angles to joint angles (offsets, signs, whole turns). |
 | `safety.py` | Limits, pose match, jumps, timeouts. |
 | `gripper.py` | Trigger to gripper `move` / `grasp` commands. |
+| `status_line.py` | The status (`Move the GELLO: ...`, `READY to enable`, `ENABLED`) as a block redrawn in place on the terminal, one line per joint. Without a terminal it is logged, only when it changes. |
 | `find_port.py` | Finds the GELLO's USB port (`make gello` uses it). |
+| `gello_enable.py` | `make gello-enable` / `gello-disable`: calls `/gello/enable` and says in plain words whether the Panda now follows the GELLO, or why not. |
 | `gello_get_offset.py` | Measures a new GELLO's offsets (`make gello-offsets`). |
 
-`conversion.py`, `safety.py` and `gripper.py` have no ROS in them: the
-nodes call them, and the unit tests in `test/` cover them. Logic goes
-there; the nodes only do the ROS part.
+`conversion.py`, `safety.py`, `gripper.py` and `status_line.py` have no
+ROS in them: the nodes call them, and the unit tests in `test/` cover
+them. Logic goes there; the nodes only do the ROS part.
+
+`make gello` prints short log lines (`[INFO] message`, set in
+`scripts/start_gello.sh`) and keeps the status at the bottom, refreshed
+every `status_interval`; warnings and errors are printed above it, once.
 
 Settings are in `config/gello_panda.yaml`, commented. With
 `make gello ROBOT=real`, `config/panda_real.yaml` is loaded on top: the
 real robot's topics (`/asimilar/...`), grasp mode on, slower gripper
-(0.05 m/s) and a 2° enable tolerance. It may only make a safety setting
-stricter, never looser (`make test-unit` checks it).
+(0.05 m/s, opens to 75 mm, grasps from half the trigger) and a 1° enable
+tolerance. It may only make a safety setting stricter, never looser (`make test-unit` checks it).
 
 ## `make gello` options
 
@@ -58,10 +64,56 @@ Plug in its USB cable and power its servos, before or after `make run`.
 can't, they say whether the cable or the servos' power is missing. If
 the cable comes out, plug it back and restart `make gello`.
 
+## Without a GELLO: `make gello-fake`
+
+`make gello-fake` runs the same two nodes with a GELLO that doesn't
+exist: `gello_driver` reads from `FakeBackend` (`backends.py`) instead
+of the serial port. Everything after that is the real code, so the
+calibrator, the safety checks, the gripper logic and the Panda driver
+see exactly what they would see with hardware.
+
+```bash
+make sim-teleop                 # terminal 1
+make gello-fake                 # terminal 2, same options as make gello
+make gello-enable               # terminal 3
+```
+
+What the fake GELLO does (settings in `config/gello_panda.yaml`,
+`fake_*`):
+
+- Each joint swings around `fake_home` (the simulator's home pose) with
+  amplitude `fake_amplitude` (0.1 rad) at `fake_frequency` (0.1 Hz,
+  one swing every 10 s), each joint out of phase with the next, so the
+  arm moves slowly in all joints at once.
+- The trigger opens and closes at the same rhythm, so the gripper
+  follows too.
+- It produces **raw servo angles**, converting its joint angles back
+  with the unit's `joint_offsets` and `joint_signs`. The driver then
+  converts them forward as it would with real servos: the conversion
+  code is tested, not bypassed.
+- It publishes at `fake_rate` (200 Hz), faster than real servos
+  (~30 Hz).
+
+Enabling works the same way: the fake must match the Panda. In the
+simulator the swing (0.1 rad) never leaves the enable tolerance
+(0.1 rad) around home, so the joints always match once the Panda is
+home. The trigger is the one that may not: it must be within 15 mm of
+the gripper's width, and it sweeps the whole range every 10 s. If
+`make gello-enable` says the trigger doesn't match, try again a few
+seconds later; `make test-gello` retries by itself. With `ROBOT=real`
+(1° tolerance) the fake-libfranka tests lower `fake_amplitude` to
+0.01 rad first.
+
+Good for: trying the simulator without hardware, `make test-gello` and
+`make test-sim`, the fake-libfranka tests, and seeing the calibrator's
+status block move. Not covered: the USB port search, real servos
+losing their turn count on power-up, the real calibration and the real
+read rate.
+
 ## Calibrate a new GELLO (once per unit)
 
 Each GELLO has its own joint offsets, signs and trigger angles in
-`config/gello_panda.yaml`. The lab's GELLO is already there. For another
+`config/gello_panda.yaml`. The GELLO in use is already there. For another
 one, hold it in the Panda pose `0 0 0 -1.57 0 1.57 0`, trigger
 released, and run it with that unit's joint signs:
 
@@ -72,7 +124,7 @@ with real hardware until offsets are set.
 
 The tool finds offsets in steps of 90° and assumes a 42° trigger travel.
 If a servo is mounted at another angle, or the trigger travels more, set
-those values by hand (the YAML explains J7 on the lab's GELLO).
+those values by hand (the YAML explains J7 on that GELLO).
 
 ## Safety checks
 
@@ -81,12 +133,12 @@ Enabling (`make gello-enable`) is refused unless:
 - the robot reports itself enabled, without an emergency stop;
 - no other node publishes `posref`;
 - every joint is within `enable_tolerance` of the Panda (0.1 rad in the
-  simulator, 2° on the real Panda), and the trigger within 15 mm of the
+  simulator, 1° on the real Panda), and the trigger within 15 mm of the
   gripper's width. While it waits, the GELLO terminal says which joint
-  to move and which way, e.g. `J2 8 deg, tilt the arm forward`.
+  to move, how far and which way, one line per joint, e.g. `J2   8.0 deg  move up`.
 
 While enabled, targets stay `joint_limit_margin` (0.1 rad) inside the
-Panda's joint limits, because the lab driver doesn't clip what it
+Panda's joint limits, because the Panda driver doesn't clip what it
 receives. Control disables itself, and the arm brakes and stops, if:
 
 - GELLO or Panda data stops for 0.3 s (the message says which);
@@ -100,12 +152,14 @@ After that, match the pose again before enabling.
 ## Gripper
 
 While enabled, the gripper follows the trigger: released is open
-(0.08 m), pressed is closed. Each move must finish before the next, so it
-follows in 1 mm steps; a full squeeze takes about 0.8 s.
+(0.08 m; 0.075 on the real Hand), pressed is closed. Each move must finish
+before the next, so it follows in 1 mm steps; a full squeeze takes about 0.8 s.
 
-On the real Panda (`gripper_grasp: true`), pressing past 90% grasps with
-force, and holds until the trigger goes below 80%. It's off in the
-simulator, where a grasp with nothing to hold never finishes.
+On the real Panda (`gripper_grasp: true`), pressing past 50% grasps with
+force (20 N), and holds until the trigger goes below 40%. The grasp starts
+that early so the fingers never meet an object during a `move`, which
+fails on contact. It's off in the simulator, where a grasp with nothing to
+hold never finishes.
 
 ## Topics and services
 
@@ -150,5 +204,5 @@ Replay its targets to the simulator, with GELLO control disabled. Restart
 It shows, per joint, the delay in slow and fast moves, the largest lag
 and the overshoot. The GELLO's own read time (~30 ms) isn't included.
 Files go to `ros2_ws/tools/data/`. `ros2_ws/tools/recordings/gello_01.csv`
-is a 60 s session with the lab's GELLO, ready to replay without
+is a 60 s session with the real GELLO, ready to replay without
 hardware: `make latency-replay REC=gello_01 RUN=my_run`.

@@ -2,7 +2,7 @@
 # GELLO joint mask test: starts the driver on the fake libfranka and the fake
 # GELLO pointed at it with joints:=7 range:=10 (every joint swinging 0.3 rad),
 # runs test_joint_mask.py, and stops both.
-#   test_joint_mask.sh [--patched]     (--patched: the driver with our patch)
+#   test_joint_mask.sh [--patched]     (--patched: the driver with the safety patch)
 # Run inside the container, with nothing else running on /asimilar or /gello.
 set -e
 

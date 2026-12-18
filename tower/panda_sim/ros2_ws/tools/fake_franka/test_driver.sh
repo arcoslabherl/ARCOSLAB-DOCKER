@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Driver test on the fake libfranka: starts the driver, runs test_driver.py,
 # and checks the command stream the fake saw (violations, stalls).
-#   test_driver.sh [--patched]     (--patched: the driver with our patch)
+#   test_driver.sh [--patched]     (--patched: the driver with the safety patch)
 # Run inside the container, with nothing else running on /asimilar.
 set -e
 

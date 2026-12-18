@@ -1,7 +1,11 @@
-// Runs the two real-time checks libfranka does before its control loop when
-// the robot is created with the default RealtimeConfig::kEnforce (as the lab
-// driver does): this thread at the highest SCHED_FIFO priority, and a
-// real-time kernel (/sys/kernel/realtime). No robot needed.
+/// @file rt_check.cpp
+/// Runs the two real-time checks libfranka makes before it controls the robot
+/// when the Robot is created with the default RealtimeConfig::kEnforce (as the
+/// Panda driver does): raising this thread to the highest SCHED_FIFO priority
+/// (needs the container's rtprio limit, 'make run REAL=1') and a real-time
+/// kernel (/sys/kernel/realtime: PREEMPT_RT booted). No robot needed, only
+/// libfranka. Exit 0 when both pass, 1 otherwise; 'make rt-check' is judged by
+/// the last line.
 #include <franka/control_tools.h>
 
 #include <iostream>

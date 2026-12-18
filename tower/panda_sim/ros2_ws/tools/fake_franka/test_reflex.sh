@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reflex-during-teleop test: starts the driver on the fake libfranka and the
 # fake GELLO pointed at it, runs test_reflex.py, and stops both.
-#   test_reflex.sh [--patched]     (--patched: the driver with our patch)
+#   test_reflex.sh [--patched]     (--patched: the driver with the safety patch)
 # Run inside the container, with nothing else running on /asimilar or /gello.
 set -e
 
@@ -19,7 +19,7 @@ rm -f /tmp/fake_franka_reflex /tmp/fake_franka_summary
 setsid "$HERE/run_driver.sh" "$@" > "$OUT/driver.out" 2>&1 &
 DRIVER=$!
 # The fake GELLO oscillates 0.1 rad by default, more than the real robot's
-# 2 deg enable tolerance: here it stays within 0.01 rad of the arm's pose.
+# 1 deg enable tolerance: here it stays within 0.01 rad of the arm's pose.
 FAKE_GELLO_CONFIG=/tmp/gello_fake_test.yaml
 sed 's/^\(\s*fake_amplitude:\).*/\1 0.01/' \
     /ros2_ws/gello_teleop/config/gello_panda.yaml > "$FAKE_GELLO_CONFIG"
