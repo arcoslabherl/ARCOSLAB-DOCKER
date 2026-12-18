@@ -134,10 +134,15 @@ Ctrl+C in the `start_ouster.sh` terminal, `exit`, then on the host:
   `--qos-reliability best_effort`; the driver publishes sensor-data QoS.
 - On Ctrl+C the driver sometimes exits with a segfault (exit code -11)
   during shutdown. Harmless; the data was fine.
-- Tested 2026-11-27 on an x86_64 laptop (CachyOS, Docker 29): OS1-128
-  firmware 3.1.0, 1024x10, cloud 128x1024 in RViz2.
 - The container runs as your host user, so the files colcon writes in
   `ros2_ws/` are yours. If an older checkout left root-owned files there,
   run `make fix-owner` once.
 - The driver writes the sensor metadata JSON next to where it is
   launched (`ros2_ws/169.254.168-metadata.json`, ignored by git).
+
+## Status (December 2026)
+
+- Verified 2026-11-27 on an x86_64 laptop (CachyOS, Docker 29) with the
+  real sensor: OS1-128 firmware 3.1.0, 1024x10, cloud 128x1024 in RViz2.
+- Not run on the lab tower yet.
+- The RoboSense E1R (`jetson-orin/rslidar_sdk/`) has no x86_64 port yet.
