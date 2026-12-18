@@ -1,0 +1,35 @@
+# television_neck: the camera mount's 2 servos follow the head (make neck).
+# Angles in degrees as 'make neck-read' shows them (the servo's dial),
+# measured by hand on 2026-11-23.
+television_neck:
+  ros__parameters:
+    port: /hostdev/serial/by-id/usb-FTDI_USB__-__Serial_Converter_FTBEO5IA-if00-port0
+    baud: 57600
+    live: false              # false: dry run, nothing written ('make neck LIVE=1')
+    # Defaults = the settings that worked on the laptop, 2026-12-07 (tracking
+    # <= 11 deg behind a moving goal, no stops). The range is cut to the ends below.
+    range_deg: 40.0          # at most this far from neutral ('make neck RANGE=...')
+    max_speed_deg_s: 60.0    # the node's maximum ('make neck SPEED=...')
+    rate_hz: 20.0            # needs 'make usb-latency'; 30 does not fit the bus yet
+    start_tolerance_deg: 5.0 # the camera must start this close to neutral
+    head_timeout_s: 2.0      # no head pose this long: torque off, exit
+    max_error_deg: 5.0       # a servo this far from its goal for 0.5 s: torque off, exit
+                             # (plus 0.3 s of travel at max_speed_deg_s: the servo trails a moving goal)
+    position_p_gain: 800     # -1: leave the servo's (XL330 default 400 trails 1-2 deg more)
+    position_i_gain: -1      # -1: leave the servo's (default 0)
+    # Left/right: ID 2. Head turned left -> angle up.
+    yaw_id: 2
+    yaw_neutral_deg: 55.0     # easier to set by hand than the 33 measured (user)
+    yaw_min_deg: 5.0         # right: the mount goes to -59, but position mode stops at 0
+    yaw_max_deg: 96.0        # left
+    yaw_sign: 1
+    # Up/down: ID 1. Head looking down -> angle up.
+    pitch_id: 1
+    pitch_neutral_deg: 275.0  # easier to set by hand than the 268 measured (user)
+    pitch_min_deg: 252.0     # up: mechanical stop at 248
+    pitch_max_deg: 312.0     # down: the camera can go much lower, keep it here
+    pitch_sign: 1
+    # Absolute pitch: the angle with the camera level (measured "forward and
+    # level", 2026-11-23). Head horizontal -> this; head 10 deg down -> 10
+    # more. Negative: pitch relative to the reference, like yaw.
+    pitch_level_deg: -1.0    # relative for now (worked on the tower); 268.0 = absolute
