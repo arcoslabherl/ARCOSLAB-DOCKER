@@ -185,3 +185,27 @@ then restart. For one run: `make stream HZ=30 QUALITY=60 RES=VGA ROWS=1`,
 
 `make test-unit` (no hardware), `make test-stream` (against
 `make stream-fake`), `make test-neck` (fake servos and head).
+
+## Status (December 2026)
+
+**Verified** (2026-12-07, a laptop with an NVIDIA GPU, the real ZED Mini,
+mount and Apple Vision Pro):
+
+- Video at 60 pairs/s on the laptop's 5 GHz hotspot (`sent` 3 ms).
+- On the lab's 2.4 GHz Wi-Fi with `make stream LOW=1`: no pair dropped
+  (58 of 58 delivered), `sent` 2-3 ms.
+- `make neck LIVE=1` with the defaults (40°, 60°/s, 20 Hz): the camera
+  follows the head over the whole range.
+
+**Not done yet:**
+
+- Running it on the lab tower. It needs a 5 GHz link for the headset (its
+  own Wi-Fi card as a hotspot, a USB Wi-Fi adapter, or a small 5 GHz access
+  point wired to it), `make usb-latency` once, and the same `certs/ca/` so
+  the headset keeps trusting it.
+- Neck at 30 Hz: the bus takes ~24 ms per tick; it needs Dynamixel Sync
+  Read/Write first.
+- Neck: `I_GAIN` for the last degree of error, not tuned.
+- Less delay: VGA at 100 fps or a lower exposure, not tried.
+- From Open-TeleVision, only the video and the head are ported: hand
+  tracking to a robot and the imitation learning (`act/`) are not.
